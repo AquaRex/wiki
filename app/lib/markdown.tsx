@@ -618,16 +618,40 @@ function Chip({
   /** The target is on this very page — highlight it rather than navigating. */
   sameDoc?: boolean;
 }) {
-  const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
+  // Final on-screen top-left of the card. A following card trails the cursor; a
+  // pinned card is anchored just under the chip so it holds still and the mouse
+  // can be moved onto it.
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   const [pinned, setPinned] = useState(false);
   const hovering = useRef(false);
+  const pinnedRef = useRef(false);
+  const chipRef = useRef<HTMLElement>(null);
+
+  const follow = (e: React.MouseEvent) => setPos({ left: e.clientX + 12, top: e.clientY + 16 });
+  // Pin under the chip, once — a pinned card must never move, or it slides out
+  // from under the cursor before it can be reached.
+  const pinToChip = () => {
+    if (pinnedRef.current) {
+      return;
+    }
+    const r = chipRef.current?.getBoundingClientRect();
+    if (r) {
+      setPos({ left: r.left, top: r.bottom + 6 });
+    }
+    pinnedRef.current = true;
+    setPinned(true);
+  };
+  const unpin = () => {
+    pinnedRef.current = false;
+    setPinned(false);
+  };
 
   // Releasing Alt drops this card unless the mouse is still on the chip, where
   // it reverts to a normal cursor-following tooltip.
   useEffect(() => {
     const onAlt = (held: boolean) => {
       if (!held && !hovering.current) {
-        setPinned(false);
+        unpin();
         setPos(null);
       }
     };
@@ -640,30 +664,31 @@ function Chip({
   const hoverProps = description
     ? {
         onMouseEnter: (e: React.MouseEvent) => {
-          // e.altKey is the source of truth — it's read at the moment of the
+          // e.altKey is the source of truth — read at the moment of the
           // interaction, so it's right even if a key event never reached us.
           setAlt(e.altKey);
           hovering.current = true;
-          setPos({ x: e.clientX, y: e.clientY });
-          setPinned(e.altKey);
+          if (e.altKey) {
+            pinToChip();
+          } else {
+            unpin();
+            follow(e);
+          }
         },
         onMouseMove: (e: React.MouseEvent) => {
           setAlt(e.altKey);
-          // A pinned card holds still so it can be read while the mouse moves on
-          // to the variable it mentions; an ordinary one trails the cursor.
           if (e.altKey) {
-            setPinned(true);
+            pinToChip();
           } else {
-            setPinned(false);
-            setPos({ x: e.clientX, y: e.clientY });
+            unpin();
+            follow(e);
           }
         },
         onMouseLeave: (e: React.MouseEvent) => {
           setAlt(e.altKey);
           hovering.current = false;
-          if (e.altKey) {
-            setPinned(true);
-          } else {
+          // A pinned card stays; a following one goes when the mouse leaves.
+          if (!e.altKey && !pinnedRef.current) {
             setPos(null);
           }
         },
@@ -672,7 +697,7 @@ function Chip({
   const card = description && pos && (
     <span
       className={`hovercard${pinned ? " pinned" : ""}`}
-      style={{ left: pos.x + 12, top: pos.y + 16 }}
+      style={{ left: pos.left, top: pos.top }}
       role="tooltip"
     >
       {/* Formatted like any body text: a variable or term named in a card is
@@ -686,6 +711,7 @@ function Chip({
   if (to) {
     return (
       <Link
+        ref={chipRef as React.Ref<HTMLAnchorElement>}
         className={cls}
         id={id}
         to={to}
@@ -704,7 +730,7 @@ function Chip({
     );
   }
   return (
-    <span className={cls} id={id} {...hoverProps}>
+    <span ref={chipRef as React.Ref<HTMLSpanElement>} className={cls} id={id} {...hoverProps}>
       {label}
       {card}
     </span>
