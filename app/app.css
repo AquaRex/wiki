@@ -1012,41 +1012,45 @@
 /* ------------------------------------------------------------------ */
 /* Buttons — :button[type][label](url) and linked-image buttons        */
 /* ------------------------------------------------------------------ */
+/* Mirrors the app's <Button> (see components/ui/button.tsx): square, uppercase,
+   letter-spaced. The default is the filled "Save" look — primary background with
+   the theme-aware primary-foreground (dark text in dark mode). */
 .wiki .wk-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
   margin: 4px 8px 4px 0;
-  padding: 7px 15px;
-  border-radius: 7px;
+  padding: 8px 16px;
+  border-radius: 0;
   font-family: var(--font-body, inherit);
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 1;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
   text-decoration: none;
   cursor: pointer;
-  /* Filled, like the Save button. */
-  background: var(--waccent);
-  border: 1px solid var(--waccent);
-  color: #fff;
+  background: var(--primary);
+  border: 1px solid transparent;
+  color: var(--primary-foreground);
   transition:
-    filter 0.12s,
     background 0.12s,
-    border-color 0.12s;
+    border-color 0.12s,
+    color 0.12s;
 }
 .wiki a.wk-btn:hover {
-  filter: brightness(1.08);
+  background: color-mix(in oklab, var(--primary) 80%, transparent);
 }
-/* Quiet, like the Cancel button. */
+/* The quiet "Cancel" look — the app's ghost variant: no fill until hover. */
 .wiki .wk-btn.ghost {
   background: transparent;
-  border-color: var(--accent-line);
-  color: var(--waccent);
+  border-color: transparent;
+  color: var(--text-dim);
 }
 .wiki a.wk-btn.ghost:hover {
-  filter: none;
-  background: var(--accent-soft);
-  border-color: var(--waccent);
+  background: var(--muted);
+  color: var(--foreground);
 }
 
 /* An image that acts as a button: highlights and lifts on hover. */

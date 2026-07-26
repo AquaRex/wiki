@@ -831,10 +831,15 @@ class SupabaseStore implements WikiStore {
    * attachments (the page is decluttering, not secrecy), but worth knowing.
    */
   async uploadFile(file: File): Promise<{ url: string; name: string }> {
-    const name = uploadName(file.name, "");
-    const { error } = await supabase.storage.from(PUBLIC_BUCKET).upload(name, file);
+    // Keep the real filename as the object's last path segment (uniqueness comes
+    // from a folder prefix, not by mangling the name), and set the download name
+    // explicitly — so the file saves as "Splines.unitypackage", not the key.
+    const dir = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    const key = `${dir}/${file.name}`;
+    const { error } = await supabase.storage.from(PUBLIC_BUCKET).upload(key, file);
     fail("File upload failed", error);
-    return { url: supabase.storage.from(PUBLIC_BUCKET).getPublicUrl(name).data.publicUrl, name: file.name };
+    const url = supabase.storage.from(PUBLIC_BUCKET).getPublicUrl(key, { download: file.name }).data.publicUrl;
+    return { url, name: file.name };
   }
 
   /**
