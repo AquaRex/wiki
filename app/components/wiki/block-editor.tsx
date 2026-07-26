@@ -29,6 +29,8 @@ import {
   Megaphone,
   MessageSquareWarning,
   Minus,
+  MousePointerClick,
+  SquareArrowOutUpRight,
   PanelRight,
   Pencil,
   Plus,
@@ -177,6 +179,9 @@ const SNIPPETS: Snippet[] = [
   { label: "Contents mini", icon: <PanelRight className="size-3.5" />, text: ":::contentsmini On this page >\n:::", block: true },
   { label: "Window", icon: <AppWindow className="size-3.5" />, text: ":::window(w=300)(>)\n==Information==\n| Health | 100 |\n| Stamina | 50 |\n:::", block: true, wrap: [":::window(w=300)(>)\n", "\n:::"] },
   { label: "HTML embed", icon: <Code2 className="size-3.5" />, text: ":::html\n<!doctype html>\n<html><body style=\"font:14px sans-serif;color:#e6edf3;background:#161b22;padding:16px\">\n  <h2>Hello from a sandboxed page</h2>\n  <p>Paste a self-contained HTML document here — styles and scripts run isolated.</p>\n</body></html>\n:::", block: true, wrap: [":::html\n", "\n:::"] },
+  { label: "Button", icon: <MousePointerClick className="size-3.5" />, text: ":button[Read more](/Project/Page)", wrap: [":button[", "](/Project/Page)"] },
+  { label: "Ghost button", icon: <MousePointerClick className="size-3.5" />, text: ":button[ghost][Cancel](/Project/Page)" },
+  { label: "Image button", icon: <SquareArrowOutUpRight className="size-3.5" />, text: "[![caption](/uploads/example.png){w=220}](/Project/Page)" },
   { label: "Site embed", icon: <AppWindow className="size-3.5" />, text: ":::embed(https://example.com)(h=600)\n:::", block: true },
   { label: "Roadmap", icon: <KanbanSquare className="size-3.5" />, text: ":::roadmap\n:::", block: true },
   { label: "Roadmap wide", icon: <KanbanSquare className="size-3.5" />, text: ":::roadmap(auto h=900)\n:::", block: true },
@@ -543,6 +548,26 @@ function BlockEditorPanel({
     }
   };
 
+  /**
+   * Files dropped into the editor: an image is inserted as a picture; anything
+   * else is uploaded as an attachment and dropped in as a Download button that
+   * links straight to it.
+   */
+  const handleFiles = async (files: File[]) => {
+    for (const file of files) {
+      if (file.type.startsWith("image/")) {
+        await insertImage(file);
+        continue;
+      }
+      try {
+        const { url } = await getStore().uploadFile(file);
+        insert({ label: "", icon: null, text: `:button[Download](${url})`, block: true });
+      } catch (e) {
+        alert(e instanceof Error ? e.message : "File upload failed.");
+      }
+    }
+  };
+
   const save = async () => {
     const ok = await mutate((page) => {
       const target = page.blocks.find((b) => b.id === block.id);
@@ -661,6 +686,19 @@ function BlockEditorPanel({
           if (file) {
             e.preventDefault();
             insertImage(file);
+          }
+        }}
+        onDragOver={(e) => {
+          // Let the drop land here rather than the browser navigating to the file.
+          if (Array.from(e.dataTransfer.types).includes("Files")) {
+            e.preventDefault();
+          }
+        }}
+        onDrop={(e) => {
+          const files = Array.from(e.dataTransfer.files);
+          if (files.length > 0) {
+            e.preventDefault();
+            void handleFiles(files);
           }
         }}
         onKeyDown={(e) => {

@@ -135,6 +135,8 @@ export interface WikiStore {
   /** The text before and after one save, for the +/- view. Owner only. */
   revisionDiff(id: number): Promise<{ before: string; after: string }>;
   uploadImage(file: File, pagePath: string): Promise<string>;
+  /** Uploads any file as an attachment; returns a permanent public URL. */
+  uploadFile(file: File): Promise<{ url: string; name: string }>;
   /**
    * Maps a stored asset src to a fetchable URL. Private images live in a
    * non-public bucket, so this signs on demand and is therefore async.
@@ -822,6 +824,20 @@ class SupabaseStore implements WikiStore {
   }
 
   /**
+   * Uploads an arbitrary file as a page attachment and returns a permanent,
+   * directly-linkable URL. Attachments always go to the PUBLIC bucket: a
+   * download button has to keep working, and a signed URL would expire. That
+   * means a file dropped onto a private page is reachable by its URL — fine for
+   * attachments (the page is decluttering, not secrecy), but worth knowing.
+   */
+  async uploadFile(file: File): Promise<{ url: string; name: string }> {
+    const name = uploadName(file.name, "");
+    const { error } = await supabase.storage.from(PUBLIC_BUCKET).upload(name, file);
+    fail("File upload failed", error);
+    return { url: supabase.storage.from(PUBLIC_BUCKET).getPublicUrl(name).data.publicUrl, name: file.name };
+  }
+
+  /**
    * Public objects get a plain URL; private ones get a signed URL that expires.
    * The bucket is unknown from the src alone, so the public URL is probed first.
    */
@@ -847,11 +863,11 @@ class SupabaseStore implements WikiStore {
   }
 }
 
-function uploadName(fileName: string): string {
+function uploadName(fileName: string, fallbackExt = ".png"): string {
   const dot = fileName.lastIndexOf(".");
-  const ext = (dot === -1 ? ".png" : fileName.slice(dot)).toLowerCase();
+  const ext = (dot === -1 ? fallbackExt : fileName.slice(dot)).toLowerCase();
   const base = (dot === -1 ? fileName : fileName.slice(0, dot)).replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 40);
-  return `${Date.now().toString(36)}-${base || "image"}${ext}`;
+  return `${Date.now().toString(36)}-${base || "file"}${ext}`;
 }
 
 let store: SupabaseStore | null = null;

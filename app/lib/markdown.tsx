@@ -497,20 +497,29 @@ function findPage(ctx: RenderContext, target: string) {
 /* Inline rendering                                                   */
 /* ---------------------------------------------------------------- */
 
+/*
+ * Inline grammar. Order is precedence at a shared start position: an image
+ * button `[![…](…)](…)` and a text button `:button…` must come before the plain
+ * external-link and tone patterns they'd otherwise be mis-parsed as. The loop
+ * dispatches on the matched text (renderInlineToken), not on capture indices, so
+ * a token can be added here without renumbering anything.
+ */
 const INLINE_SRC = [
-    "(`[^`]+`)", // 1 code
-    "(\\{\\{var:[^}]+\\}\\})", // 2 variable definition
-    "(\\{\\{-?\\d[^|}]*(?:\\|[^}]*)?\\}\\})", // 3 magic value (starts with a digit — names can't)
-    "(\\{\\{term:[^}]+\\}\\})", // 4 term definition
-    "(\\{\\{[A-Za-z0-9_.-]+(?:\\|[^}]*)?\\}\\})", // 5 reference — variable or term, resolved by name
-    "(\\[\\[[^\\]]+\\]\\])", // 6 wiki link
-    "(!\\[[^\\]]*\\]\\([^)]+\\)(?:\\{[^}]*\\})?)", // 7 image (optional {w=…} size)
-    "(\\[[^\\]]+\\]\\([^)]+\\))", // 8 external link
-    "(\\*\\*.+?\\*\\*)", // 9 bold
-    "(\\*[^*\\n]+\\*)", // 10 italic
-    "(==[^=]+==)", // 11 accent term
-    "(:(?:error|warn|good|tips|muted|white)\\[[^\\]]*\\])", // 12 coloured span :tone[text]
-    "((?<!:):(?:error|warn|good|tips|muted)\\b[^\\n]*)", // 13 coloured inline run (to line end)
+    "(`[^`]+`)", // code
+    "(\\{\\{var:[^}]+\\}\\})", // variable definition
+    "(\\{\\{-?\\d[^|}]*(?:\\|[^}]*)?\\}\\})", // magic value (starts with a digit — names can't)
+    "(\\{\\{term:[^}]+\\}\\})", // term definition
+    "(\\{\\{[A-Za-z0-9_.-]+(?:\\|[^}]*)?\\}\\})", // reference — variable or term, resolved by name
+    "(\\[\\[[^\\]]+\\]\\])", // wiki link
+    "(\\[!\\[[^\\]]*\\]\\([^)]+\\)(?:\\{[^}]*\\})?\\]\\([^)]*\\))", // image button [![alt](src){size}](url)
+    "(:button(?:\\[[^\\]]*\\])?\\[[^\\]]*\\]\\([^)]*\\))", // text button :button[type][label](url)
+    "(!\\[[^\\]]*\\]\\([^)]+\\)(?:\\{[^}]*\\})?)", // image (optional {w=…} size)
+    "(\\[[^\\]]+\\]\\([^)]+\\))", // external link
+    "(\\*\\*.+?\\*\\*)", // bold
+    "(\\*[^*\\n]+\\*)", // italic
+    "(==[^=]+==)", // accent term
+    "(:(?:error|warn|good|tips|muted|white)\\[[^\\]]*\\])", // coloured span :tone[text]
+    "((?<!:):(?:error|warn|good|tips|muted)\\b[^\\n]*)", // coloured inline run (to line end)
 ].join("|");
 
 /** ":error text" — colour only, to end of line. */
@@ -1078,6 +1087,225 @@ function renderCodeSpan(ctx: RenderContext, content: string): React.ReactNode {
   return <code key={k()}>{content}</code>;
 }
 
+/**
+ * A button/link target. An http(s) or mailto URL opens in a new tab; a `#hash`
+ * jumps within the page; anything else is a wiki path (a leading slash is
+ * optional, so `Project/Page` and `/Project/Page` both work).
+ */
+function LinkTarget({
+  url,
+  className,
+  children,
+}: {
+  url: string;
+  className: string;
+  children: React.ReactNode;
+}) {
+  const u = url.trim();
+  if (!u) {
+    return <span className={className}>{children}</span>;
+  }
+  if (/^(https?:\/\/|mailto:)/i.test(u)) {
+    return (
+      <a className={className} href={u} target="_blank" rel="noreferrer">
+        {children}
+      </a>
+    );
+  }
+  if (u.startsWith("#")) {
+    return (
+      <Link className={className} to={u} preventScrollReset>
+        {children}
+      </Link>
+    );
+  }
+  return (
+    <Link className={className} to={u.startsWith("/") ? u : `/${u}`}>
+      {children}
+    </Link>
+  );
+}
+
+// :button[type][label](url) — a link styled as a button. Type is optional and
+// defaults to the filled (Save-like) look; "ghost"/"outline" gives the quieter
+// Cancel-like one. The url follows the same rules as any link on the page.
+const BUTTON_RE = /^:button(?:\[([^\]]*)\])?\[([^\]]*)\]\(([^)]*)\)$/;
+
+function renderButton(ctx: RenderContext, token: string): React.ReactNode {
+  const m = BUTTON_RE.exec(token);
+  if (!m) {
+    return token;
+  }
+  const [, rawType, label, url] = m;
+  const ghost = /^(ghost|outline|cancel|secondary)$/i.test((rawType ?? "").trim());
+  return (
+    <LinkTarget key={k()} url={url} className={`wk-btn${ghost ? " ghost" : ""}`}>
+      {renderInline(label, ctx, { noLinkify: true })}
+    </LinkTarget>
+  );
+}
+
+// [![alt](src){size}](url) — a standard linked image, styled as a button that
+// highlights on hover. Reuses the ordinary image parsing for src/size/align.
+const IMG_BUTTON_RE = /^\[(!\[[^\]]*\]\([^)]+\)(?:\{[^}]*\})?)\]\(([^)]*)\)$/;
+
+function renderImageButton(ctx: RenderContext, token: string): React.ReactNode {
+  const m = IMG_BUTTON_RE.exec(token);
+  if (!m) {
+    return token;
+  }
+  const { image, suffix } = splitImageSuffix(m[1]);
+  const im = /^!\[([^\]]*)\]\(([^)]+)\)$/.exec(image);
+  if (!im) {
+    return token;
+  }
+  const { src, align } = splitImageAlign(im[2]);
+  return (
+    <LinkTarget key={k()} url={m[2]} className={`wk-imgbtn ${alignClasses(align)}`}>
+      <Asset ctx={ctx} src={src} alt={im[1]} size={parseImageSize(suffix)} />
+    </LinkTarget>
+  );
+}
+
+/** Dispatches one matched inline token to its renderer, keyed off the text. */
+function renderInlineToken(ctx: RenderContext, token: string): React.ReactNode {
+  if (token.startsWith("`") && token.endsWith("`")) {
+    return renderCodeSpan(ctx, token.slice(1, -1));
+  }
+  if (token.startsWith("{{var:")) {
+    const dm = DEF_INNER_RE.exec(token);
+    if (!dm) {
+      return token;
+    }
+    const [, , name, value, desc, display] = dm;
+    // A VarDef is a chip. A custom display (4th field) is used verbatim;
+    // otherwise the name shows, and after "=" the value. The name is rendered
+    // without auto-link so a def never turns its own name into a reference chip.
+    const label = display ? (
+      renderInline(display, ctx)
+    ) : value ? (
+      <>
+        {renderInline(name, ctx, { noLinkify: true })} = <span className="val">{renderInline(value, ctx)}</span>
+      </>
+    ) : (
+      renderInline(name, ctx, { noLinkify: true })
+    );
+    // When this local def shadows a global, its chip hovers/links the GLOBAL;
+    // refs on the page use the local one (via ctx.variables resolution).
+    const shadowed = ctx.variables[name]?.global;
+    return (
+      <Chip
+        key={k()}
+        ctx={ctx}
+        variant="vardef"
+        label={label}
+        description={shadowed ? variableCard(shadowed) : desc || ""}
+        id={`var-${name}`}
+        to={shadowed ? defHref(shadowed.page, `#var-${name}`) : undefined}
+      />
+    );
+  }
+  if (/^\{\{-?\d/.test(token)) {
+    const inner = token.slice(2, -2);
+    const pipe = inner.indexOf("|");
+    const value = (pipe === -1 ? inner : inner.slice(0, pipe)).trim();
+    const note = pipe === -1 ? "" : inner.slice(pipe + 1).trim();
+    return <Chip key={k()} ctx={ctx} variant="magicval" label={renderInline(value, ctx)} description={note} />;
+  }
+  if (token.startsWith("{{term:")) {
+    return renderTermDef(ctx, token);
+  }
+  if (token.startsWith("{{")) {
+    // {{name}} / {{name|extra}} — resolves to a variable or a term.
+    const inner = token.slice(2, -2);
+    const pipe = inner.indexOf("|");
+    const name = (pipe === -1 ? inner : inner.slice(0, pipe)).trim();
+    const extra = pipe === -1 ? "" : inner.slice(pipe + 1).trim();
+    return renderReference(ctx, name, extra);
+  }
+  if (token.startsWith("[[")) {
+    const inner = token.slice(2, -2);
+    const pipe = inner.indexOf("|");
+    const target = (pipe === -1 ? inner : inner.slice(0, pipe)).trim();
+    const page = findPage(ctx, target);
+    const label = pipe === -1 ? (page ? page.title : target.split("/").pop()!) : inner.slice(pipe + 1).trim();
+    return (
+      <Link
+        key={k()}
+        className={page ? "wikilink" : "wikilink missing"}
+        to={`/${page ? page.path : target.replace(/^\/+/, "")}`}
+        title={page ? page.path : `Create page: ${target}`}
+      >
+        {label}
+      </Link>
+    );
+  }
+  if (token.startsWith("[![")) {
+    return renderImageButton(ctx, token);
+  }
+  if (token.startsWith(":button")) {
+    return renderButton(ctx, token);
+  }
+  if (token.startsWith("![")) {
+    const { image, suffix } = splitImageSuffix(token);
+    const im = /^!\[([^\]]*)\]\(([^)]+)\)$/.exec(image)!;
+    const { src: imgSrc, align } = splitImageAlign(im[2]);
+    const inlineClass = `wk-inline-img ${alignClasses(align)}`;
+    // Keyed by src, not position, so editing text around an image doesn't
+    // remount it (which would blink the picture while typing).
+    return (
+      <Asset key={`img:${imgSrc}`} ctx={ctx} src={imgSrc} alt={im[1]} className={inlineClass} size={parseImageSize(suffix)} />
+    );
+  }
+  if (token.startsWith("[")) {
+    const lm = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(token)!;
+    if (lm[2].startsWith("#")) {
+      return (
+        <Link key={k()} className="anchor" to={lm[2]} preventScrollReset>
+          {renderInline(lm[1], ctx)}
+        </Link>
+      );
+    }
+    return (
+      <a key={k()} className="ext" href={lm[2]} target="_blank" rel="noreferrer">
+        {lm[1]}
+      </a>
+    );
+  }
+  if (token.startsWith("**")) {
+    return <strong key={k()}>{renderInline(token.slice(2, -2), ctx)}</strong>;
+  }
+  if (token.startsWith("==")) {
+    return (
+      <em key={k()} className="term">
+        {renderInline(token.slice(2, -2), ctx)}
+      </em>
+    );
+  }
+  if (token.startsWith("*")) {
+    return <em key={k()}>{renderInline(token.slice(1, -1), ctx)}</em>;
+  }
+  // :tone[text] — colours just the bracketed text, formatting preserved.
+  const span = /^:(\w+)\[([\s\S]*)\]$/.exec(token);
+  if (span) {
+    return (
+      <span key={k()} className={`tone-${span[1]}`}>
+        {renderInline(span[2], ctx)}
+      </span>
+    );
+  }
+  // :tone … — colours the rest of the run.
+  const run = INLINE_TONE_RE.exec(token);
+  if (run) {
+    return (
+      <span key={k()} className={`tone-${run[1]}`}>
+        {renderInline(run[2], ctx)}
+      </span>
+    );
+  }
+  return token;
+}
+
 export function renderInline(
   text: string,
   ctx: RenderContext,
@@ -1101,127 +1329,7 @@ export function renderInline(
       plain(text.slice(last, m.index), out);
     }
     const token = m[0];
-    if (m[1]) {
-      out.push(renderCodeSpan(ctx, token.slice(1, -1)));
-    } else if (m[2]) {
-      const dm = DEF_INNER_RE.exec(token);
-      if (dm) {
-        const [, , name, value, desc, display] = dm;
-        // A VarDef is a chip. If a custom display (4th field) is given it's used
-        // verbatim (full formatting); otherwise the default shows the name and,
-        // after "=", the value in white. The name is rendered without auto-link
-        // so a def never turns its own name into a reference chip.
-        const label = display ? (
-          renderInline(display, ctx)
-        ) : value ? (
-          <>
-            {renderInline(name, ctx, { noLinkify: true })} = <span className="val">{renderInline(value, ctx)}</span>
-          </>
-        ) : (
-          renderInline(name, ctx, { noLinkify: true })
-        );
-        // When this local def shadows a global, its own chip hovers the GLOBAL
-        // description and links to the GLOBAL definition — refs on the page use
-        // the local one instead (via ctx.variables resolution).
-        const shadowed = ctx.variables[name]?.global;
-        out.push(
-          <Chip
-            key={k()}
-            ctx={ctx}
-            variant="vardef"
-            label={label}
-            description={shadowed ? variableCard(shadowed) : desc || ""}
-            id={`var-${name}`}
-            to={shadowed ? defHref(shadowed.page, `#var-${name}`) : undefined}
-          />
-        );
-      } else {
-        out.push(token);
-      }
-    } else if (m[3]) {
-      const inner = token.slice(2, -2);
-      const pipe = inner.indexOf("|");
-      const value = (pipe === -1 ? inner : inner.slice(0, pipe)).trim();
-      const note = pipe === -1 ? "" : inner.slice(pipe + 1).trim();
-      out.push(
-        <Chip key={k()} ctx={ctx} variant="magicval" label={renderInline(value, ctx)} description={note} />
-      );
-    } else if (m[4]) {
-      // {{term:[global:]Name[|explanation]}} — a term definition/anchor.
-      out.push(renderTermDef(ctx, token));
-    } else if (m[5]) {
-      // {{name}} or {{name|extra}} — a reference. Resolves to a variable or a
-      // term (whichever the name is defined as); for a variable the extra is a
-      // display label, for a term it's a per-reference hover note.
-      const inner = token.slice(2, -2);
-      const pipe = inner.indexOf("|");
-      const name = (pipe === -1 ? inner : inner.slice(0, pipe)).trim();
-      const extra = pipe === -1 ? "" : inner.slice(pipe + 1).trim();
-      out.push(renderReference(ctx, name, extra));
-    } else if (m[6]) {
-      const inner = token.slice(2, -2);
-      const pipe = inner.indexOf("|");
-      const target = (pipe === -1 ? inner : inner.slice(0, pipe)).trim();
-      const page = findPage(ctx, target);
-      const label = pipe === -1 ? (page ? page.title : target.split("/").pop()!) : inner.slice(pipe + 1).trim();
-      out.push(
-        <Link key={k()} className={page ? "wikilink" : "wikilink missing"} to={`/${page ? page.path : target.replace(/^\/+/, "")}`} title={page ? page.path : `Create page: ${target}`}>
-          {label}
-        </Link>
-      );
-    } else if (m[7]) {
-      const { image, suffix } = splitImageSuffix(token);
-      const im = /^!\[([^\]]*)\]\(([^)]+)\)$/.exec(image)!;
-      const { src: imgSrc, align } = splitImageAlign(im[2]);
-      const inlineClass = `wk-inline-img ${alignClasses(align)}`;
-      // Keyed by src, not position, so editing text around an image doesn't
-      // remount it (which would blink the picture while typing).
-      out.push(
-        <Asset key={`img:${imgSrc}`} ctx={ctx} src={imgSrc} alt={im[1]} className={inlineClass} size={parseImageSize(suffix)} />
-      );
-    } else if (m[8]) {
-      const lm = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(token)!;
-      if (lm[2].startsWith("#")) {
-        // An in-page anchor: link by hash so the route's scroll effect runs.
-        out.push(
-          <Link key={k()} className="anchor" to={lm[2]} preventScrollReset>
-            {renderInline(lm[1], ctx)}
-          </Link>
-        );
-      } else {
-        out.push(
-          <a key={k()} className="ext" href={lm[2]} target="_blank" rel="noreferrer">
-            {lm[1]}
-          </a>
-        );
-      }
-    } else if (m[9]) {
-      out.push(<strong key={k()}>{renderInline(token.slice(2, -2), ctx)}</strong>);
-    } else if (m[10]) {
-      out.push(<em key={k()}>{renderInline(token.slice(1, -1), ctx)}</em>);
-    } else if (m[11]) {
-      out.push(
-        <em key={k()} className="term">
-          {renderInline(token.slice(2, -2), ctx)}
-        </em>
-      );
-    } else if (m[12]) {
-      // :tone[text] — colours just the bracketed text, formatting preserved.
-      const tm = /^:(\w+)\[([\s\S]*)\]$/.exec(token)!;
-      out.push(
-        <span key={k()} className={`tone-${tm[1]}`}>
-          {renderInline(tm[2], ctx)}
-        </span>
-      );
-    } else if (m[13]) {
-      // :tone … — colours the rest of the run.
-      const tm = INLINE_TONE_RE.exec(token)!;
-      out.push(
-        <span key={k()} className={`tone-${tm[1]}`}>
-          {renderInline(tm[2], ctx)}
-        </span>
-      );
-    }
+    out.push(renderInlineToken(ctx, token));
     last = m.index + token.length;
   }
   if (last < text.length) {

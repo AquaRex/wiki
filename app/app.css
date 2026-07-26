@@ -1009,6 +1009,69 @@
   margin-left: auto;
 }
 
+/* ------------------------------------------------------------------ */
+/* Buttons — :button[type][label](url) and linked-image buttons        */
+/* ------------------------------------------------------------------ */
+.wiki .wk-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 8px 4px 0;
+  padding: 7px 15px;
+  border-radius: 7px;
+  font-family: var(--font-body, inherit);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  text-decoration: none;
+  cursor: pointer;
+  /* Filled, like the Save button. */
+  background: var(--waccent);
+  border: 1px solid var(--waccent);
+  color: #fff;
+  transition:
+    filter 0.12s,
+    background 0.12s,
+    border-color 0.12s;
+}
+.wiki a.wk-btn:hover {
+  filter: brightness(1.08);
+}
+/* Quiet, like the Cancel button. */
+.wiki .wk-btn.ghost {
+  background: transparent;
+  border-color: var(--accent-line);
+  color: var(--waccent);
+}
+.wiki a.wk-btn.ghost:hover {
+  filter: none;
+  background: var(--accent-soft);
+  border-color: var(--waccent);
+}
+
+/* An image that acts as a button: highlights and lifts on hover. */
+.wiki a.wk-imgbtn {
+  display: inline-block;
+  line-height: 0;
+  border-radius: 8px;
+  padding: 2px;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition:
+    border-color 0.12s,
+    box-shadow 0.12s,
+    transform 0.12s;
+}
+.wiki a.wk-imgbtn:hover {
+  border-color: var(--waccent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+  transform: translateY(-1px);
+}
+.wiki a.wk-imgbtn img {
+  border-radius: 6px;
+  display: block;
+}
+
 /*
  * A row of images sharing one line — several sized figures side by side that
  * wrap to the next line when they run out of room. The row's horizontal pin
