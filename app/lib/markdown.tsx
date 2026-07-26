@@ -358,23 +358,64 @@ export interface ImageSize {
 
 const EMPTY_SIZE: ImageSize = { width: null, height: null };
 
-/**
- * Reads an optional size suffix written after the image, e.g.
- *   ![cap](/x.png){w=300}          — width only (height keeps the aspect ratio)
- *   ![cap](/x.png){h=200}          — height only (width keeps the aspect ratio)
- *   ![cap](/x.png){w=300, h=200}   — both, exact box (order doesn't matter)
- *   ![cap](/x.png){w=max}          — fill the available width (no height "max")
- * Accepts `w`/`width` and `h`/`height`, pixels. Since we click to view an image
- * full size, a smaller inline size is fine.
+/*
+ * The size/align suffix shared by images and buttons. One or more trailing
+ * groups, each either `(…)` or the legacy `{…}`:
+ *
+ *   size  — `w=`/`width=`, `h=`/`height=`, or `wh=` for both; pixels, `max` for
+ *           width. Comma or space between them, in any order:
+ *             (w=300)  (h=200)  (w=300 h=200)  (w=300, h=200)  (wh=280)  (w=max)
+ *   align — a pin group of `<>c^v` (as on an image URL): (>) (c) (^v)
+ *
+ *   ![cap](/x.png)(w=500 h=500)(>)      image, 500×500, right-aligned
+ *   :button[Save](/save)(w=200)(c)      button, 200 wide, centred
+ *
+ * The old `{w=…}` image form still works.
  */
-function parseImageSize(suffix: string | undefined): ImageSize {
-  if (!suffix) {
-    return EMPTY_SIZE;
+// A trailing size/align group: `{…}`, or a `(…)` whose contents look like size
+// or pin tokens — restricted so an image followed by a parenthetical aside
+// `(see note)` is left as prose rather than swallowed as a size.
+const SIZE_GROUP = "(?:\\{[^}]*\\}|\\([\\s,.\\dwhxpadymuto=<>cv^]*\\))";
+const SIZE_SUFFIX = `(?:${SIZE_GROUP})*`;
+
+interface SizeAlign {
+  size: ImageSize;
+  align: ImageAlign;
+}
+
+function parseSizeAlign(raw: string | undefined): SizeAlign {
+  let width: number | "max" | null = null;
+  let height: number | null = null;
+  let align: ImageAlign = { h: "left", v: "top", set: false };
+  for (const group of raw?.match(/\(([^)]*)\)|\{([^}]*)\}/g) ?? []) {
+    const inner = group.slice(1, -1).trim();
+    if (!inner) {
+      continue;
+    }
+    // A pure pin group sets alignment; reuse the image-URL pin parser.
+    if (/^[<>cv^]+$/i.test(inner)) {
+      align = splitImageAlign(`x ${inner}`).align;
+      continue;
+    }
+    const wh = /\bwh\s*=\s*(max|\d{1,5})/i.exec(inner);
+    if (wh) {
+      width = /^max$/i.test(wh[1]) ? "max" : Number(wh[1]);
+      height = /^max$/i.test(wh[1]) ? height : Number(wh[1]);
+    }
+    const w = /\b(?:w|width)\s*=\s*(max|\d{1,5})/i.exec(inner);
+    if (w) {
+      width = /^max$/i.test(w[1]) ? "max" : Number(w[1]);
+    }
+    const h = /\b(?:h|height)\s*=\s*(\d{1,5})/i.exec(inner);
+    if (h) {
+      height = Number(h[1]);
+    }
   }
-  const w = /\b(?:w|width)\s*=\s*(max|\d{1,4})\s*(?:px)?/i.exec(suffix);
-  const h = /\b(?:h|height)\s*=\s*(\d{1,4})\s*(?:px)?/i.exec(suffix);
-  const width = w ? (/^max$/i.test(w[1]) ? "max" : Number(w[1])) : null;
-  return { width, height: h ? Number(h[1]) : null };
+  return { size: { width, height }, align };
+}
+
+function parseImageSize(suffix: string | undefined): ImageSize {
+  return parseSizeAlign(suffix).size;
 }
 
 /** The `maxWidth` a figure wrapper should carry for a given image width. */
@@ -385,13 +426,13 @@ function figureMaxWidth(width: ImageSize["width"]): string | number | undefined 
   return width ?? undefined;
 }
 
-/** Splits an image token into its `![…](…)` part and any trailing `{…}` suffix. */
+/** Splits an image token into its `![…](…)` part and any trailing size groups. */
 function splitImageSuffix(token: string): { image: string; suffix: string | undefined } {
-  const m = /^(!\[[^\]]*\]\([^)]+\))(\{[^}]*\})?$/.exec(token);
+  const m = new RegExp(`^(!\\[[^\\]]*\\]\\([^)]+\\))(${SIZE_SUFFIX})$`).exec(token);
   if (!m) {
     return { image: token, suffix: undefined };
   }
-  return { image: m[1], suffix: m[2] };
+  return { image: m[1], suffix: m[2] || undefined };
 }
 
 interface RowImage {
@@ -406,7 +447,7 @@ interface RowImage {
  * whitespace, returns them parsed; otherwise null. Lets several sized images
  * share one line as a gallery row, and also handles the ordinary single image.
  */
-const ROW_IMAGE_RE = /!\[([^\]]*)\]\(([^)]+)\)(\{[^}]*\})?/g;
+const ROW_IMAGE_RE = new RegExp(`!\\[([^\\]]*)\\]\\(([^)]+)\\)(${SIZE_SUFFIX})`, "g");
 
 function parseImageRow(line: string): RowImage[] | null {
   if (!line.startsWith("![")) {
@@ -421,14 +462,48 @@ function parseImageRow(line: string): RowImage[] | null {
     if (line.slice(last, m.index).trim() !== "") {
       return null;
     }
-    const { src, align } = splitImageAlign(m[2]);
-    images.push({ src, caption: m[1], align, size: parseImageSize(m[3]) });
+    const { src, align: pinAlign } = splitImageAlign(m[2]);
+    const sa = parseSizeAlign(m[3]);
+    // An explicit `(>)` group wins over an old pin written on the URL.
+    images.push({ src, caption: m[1], align: sa.align.set ? sa.align : pinAlign, size: sa.size });
     last = m.index + m[0].length;
   }
   if (line.slice(last).trim() !== "") {
     return null;
   }
   return images.length > 0 ? images : null;
+}
+
+/**
+ * A line that is nothing but `:button…` tokens (separated only by whitespace) is
+ * a button row — rendered as a block so a button on its own line is a reliable,
+ * stable element rather than an inline node inside a paragraph, and so several
+ * buttons (Save · Cancel) can share a line. Returns the tokens, or null.
+ */
+const BUTTON_ROW_RE = new RegExp(
+  `:button(?:\\[[^\\]]*\\])?\\[[^\\]]*\\]\\([^)]*\\)${SIZE_SUFFIX}`,
+  "g"
+);
+
+function parseButtonRow(line: string): string[] | null {
+  if (!line.startsWith(":button")) {
+    return null;
+  }
+  const tokens: string[] = [];
+  BUTTON_ROW_RE.lastIndex = 0;
+  let last = 0;
+  let m: RegExpExecArray | null;
+  while ((m = BUTTON_ROW_RE.exec(line)) !== null) {
+    if (line.slice(last, m.index).trim() !== "") {
+      return null;
+    }
+    tokens.push(m[0]);
+    last = m.index + m[0].length;
+  }
+  if (line.slice(last).trim() !== "") {
+    return null;
+  }
+  return tokens.length > 0 ? tokens : null;
 }
 
 /**
@@ -511,9 +586,9 @@ const INLINE_SRC = [
     "(\\{\\{term:[^}]+\\}\\})", // term definition
     "(\\{\\{[A-Za-z0-9_.-]+(?:\\|[^}]*)?\\}\\})", // reference — variable or term, resolved by name
     "(\\[\\[[^\\]]+\\]\\])", // wiki link
-    "(\\[!\\[[^\\]]*\\]\\([^)]+\\)(?:\\{[^}]*\\})?\\]\\([^)]*\\))", // image button [![alt](src){size}](url)
-    "(:button(?:\\[[^\\]]*\\])?\\[[^\\]]*\\]\\([^)]*\\))", // text button :button[type][label](url)
-    "(!\\[[^\\]]*\\]\\([^)]+\\)(?:\\{[^}]*\\})?)", // image (optional {w=…} size)
+    `(\\[!\\[[^\\]]*\\]\\([^)]+\\)${SIZE_SUFFIX}\\]\\([^)]*\\)${SIZE_SUFFIX})`, // image button [![alt](src)(size)](url)(align)
+    `(:button(?:\\[[^\\]]*\\])?\\[[^\\]]*\\]\\([^)]*\\)${SIZE_SUFFIX})`, // text button :button[type][label](url)(size)(align)
+    `(!\\[[^\\]]*\\]\\([^)]+\\)${SIZE_SUFFIX})`, // image (optional (w=…) or {w=…} size)
     "(\\[[^\\]]+\\]\\([^)]+\\))", // external link
     "(\\*\\*.+?\\*\\*)", // bold
     "(\\*[^*\\n]+\\*)", // italic
@@ -1096,58 +1171,97 @@ function LinkTarget({
   url,
   className,
   children,
+  style,
 }: {
   url: string;
   className: string;
   children: React.ReactNode;
+  style?: React.CSSProperties;
 }) {
   const u = url.trim();
   if (!u) {
-    return <span className={className}>{children}</span>;
+    return (
+      <span className={className} style={style}>
+        {children}
+      </span>
+    );
   }
   if (/^(https?:\/\/|mailto:)/i.test(u)) {
     return (
-      <a className={className} href={u} target="_blank" rel="noreferrer">
+      <a className={className} style={style} href={u} target="_blank" rel="noreferrer">
         {children}
       </a>
     );
   }
   if (u.startsWith("#")) {
     return (
-      <Link className={className} to={u} preventScrollReset>
+      <Link className={className} style={style} to={u} preventScrollReset>
         {children}
       </Link>
     );
   }
   return (
-    <Link className={className} to={u.startsWith("/") ? u : `/${u}`}>
+    <Link className={className} style={style} to={u.startsWith("/") ? u : `/${u}`}>
       {children}
     </Link>
   );
 }
 
-// :button[type][label](url) — a link styled as a button. Type is optional and
-// defaults to the filled (Save-like) look; "ghost"/"outline" gives the quieter
-// Cancel-like one. The url follows the same rules as any link on the page.
-const BUTTON_RE = /^:button(?:\[([^\]]*)\])?\[([^\]]*)\]\(([^)]*)\)$/;
+// :button[type][label](url)(w= h=)(>) — a link styled as a button. Type is
+// optional (filled Save-like by default; "ghost"/"outline"/"cancel" quiet). The
+// url follows the same link rules as anywhere; trailing groups size/align it.
+const BUTTON_RE = new RegExp(`^:button(?:\\[([^\\]]*)\\])?\\[([^\\]]*)\\]\\(([^)]*)\\)(${SIZE_SUFFIX})$`);
 
-function renderButton(ctx: RenderContext, token: string): React.ReactNode {
+interface ButtonParts {
+  ghost: boolean;
+  label: string;
+  url: string;
+  size: ImageSize;
+  align: ImageAlign;
+}
+
+function parseButton(token: string): ButtonParts | null {
   const m = BUTTON_RE.exec(token);
   if (!m) {
+    return null;
+  }
+  const [, rawType, label, url, suffix] = m;
+  const { size, align } = parseSizeAlign(suffix);
+  return {
+    ghost: /^(ghost|outline|cancel|secondary)$/i.test((rawType ?? "").trim()),
+    label,
+    url,
+    size,
+    align,
+  };
+}
+
+function buttonStyle(size: ImageSize): React.CSSProperties | undefined {
+  const style: React.CSSProperties = {};
+  if (size.width != null) {
+    style.width = size.width === "max" ? "100%" : size.width;
+  }
+  if (size.height != null) {
+    style.height = size.height;
+  }
+  return Object.keys(style).length ? style : undefined;
+}
+
+function renderButton(ctx: RenderContext, token: string): React.ReactNode {
+  const b = parseButton(token);
+  if (!b) {
     return token;
   }
-  const [, rawType, label, url] = m;
-  const ghost = /^(ghost|outline|cancel|secondary)$/i.test((rawType ?? "").trim());
   return (
-    <LinkTarget key={k()} url={url} className={`wk-btn${ghost ? " ghost" : ""}`}>
-      {renderInline(label, ctx, { noLinkify: true })}
+    <LinkTarget key={k()} url={b.url} className={`wk-btn${b.ghost ? " ghost" : ""}`} style={buttonStyle(b.size)}>
+      {renderInline(b.label, ctx, { noLinkify: true })}
     </LinkTarget>
   );
 }
 
-// [![alt](src){size}](url) — a standard linked image, styled as a button that
-// highlights on hover. Reuses the ordinary image parsing for src/size/align.
-const IMG_BUTTON_RE = /^\[(!\[[^\]]*\]\([^)]+\)(?:\{[^}]*\})?)\]\(([^)]*)\)$/;
+// [![alt](src)(size)](url)(align) — a linked image styled as a hover-highlighting
+// button. Reuses the ordinary image parsing for src/size, plus an optional pin.
+const IMG_BUTTON_RE = new RegExp(`^\\[(!\\[[^\\]]*\\]\\([^)]+\\)${SIZE_SUFFIX})\\]\\(([^)]*)\\)(${SIZE_SUFFIX})$`);
 
 function renderImageButton(ctx: RenderContext, token: string): React.ReactNode {
   const m = IMG_BUTTON_RE.exec(token);
@@ -1159,7 +1273,9 @@ function renderImageButton(ctx: RenderContext, token: string): React.ReactNode {
   if (!im) {
     return token;
   }
-  const { src, align } = splitImageAlign(im[2]);
+  const { src, align: pinAlign } = splitImageAlign(im[2]);
+  const trailing = parseSizeAlign(m[3]);
+  const align = trailing.align.set ? trailing.align : pinAlign;
   return (
     <LinkTarget key={k()} url={m[2]} className={`wk-imgbtn ${alignClasses(align)}`}>
       <Asset ctx={ctx} src={src} alt={im[1]} size={parseImageSize(suffix)} />
@@ -2336,6 +2452,20 @@ function renderBlocks(text: string, ctx: RenderContext, h2Start: number): React.
       continue;
     }
 
+    // A line of only buttons — its own block, aligned by the first button's pin.
+    const buttonRow = parseButtonRow(line.trim());
+    if (buttonRow) {
+      const first = parseButton(buttonRow[0]);
+      const halign = first?.align.set ? first.align.h : "left";
+      out.push(
+        <div key={bk("btnrow", line.trim())} className={`wk-btn-row row-${halign}`}>
+          {buttonRow.map((t) => renderButton(ctx, t))}
+        </div>
+      );
+      i++;
+      continue;
+    }
+
     // A "::" with no open tone region is a stray terminator — drop it rather
     // than render it as text.
     if (line.trim() === "::") {
@@ -2350,7 +2480,7 @@ function renderBlocks(text: string, ctx: RenderContext, h2Start: number): React.
       lines[i].trim() &&
       // "::" opens or closes a tone region and ends the paragraph; a bare
       // ":" (the inline tone marker) does not.
-      !/^(```|:::|::(?:error|warn|good|tips|muted)\b|::\s*$|#|\^ |>|\||\s*[-*]\s|\s*\d+\.\s|!\[|-{3,}\s*$|\*{3,}\s*$)/.test(
+      !/^(```|:::|::(?:error|warn|good|tips|muted)\b|::\s*$|#|\^ |>|\||\s*[-*]\s|\s*\d+\.\s|!\[|:button|-{3,}\s*$|\*{3,}\s*$)/.test(
         lines[i].trim()
       )
     ) {

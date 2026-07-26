@@ -1053,6 +1053,25 @@
   color: var(--foreground);
 }
 
+/* A line of only buttons — Save · Cancel, or a single call-to-action. Aligned by
+   the first button's pin (`(>)`/`(c)`). */
+.wiki .wk-btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 0;
+}
+.wiki .wk-btn-row.row-center {
+  justify-content: center;
+}
+.wiki .wk-btn-row.row-right {
+  justify-content: flex-end;
+}
+.wiki .wk-btn-row .wk-btn {
+  margin: 0;
+}
+
 /* An image that acts as a button: highlights and lifts on hover. */
 .wiki a.wk-imgbtn {
   display: inline-block;
