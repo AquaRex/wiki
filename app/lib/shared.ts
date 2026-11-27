@@ -12,8 +12,14 @@ export interface WikiBlock {
  */
 export type AccessLevel = "public" | "locked" | "hidden" | "private";
 
+/** "doc" = markdown page; "cells" = full-window workbook (content in sheets). */
+export type PageKind = "doc" | "cells";
+
 export interface WikiPage {
   path: string;
+  kind: PageKind;
+  /** Cells pages: anyone who can see the page may edit its sheets. */
+  openEdit: boolean;
   /** The page name — drives the URL, sidebar and index. */
   title: string;
   /**
@@ -46,6 +52,7 @@ export interface WikiPage {
 export interface PageSummary {
   path: string;
   title: string;
+  kind: PageKind;
   /** The level in force — inherited from a folder or project if stricter. */
   access: AccessLevel;
   /** The level set on the page itself, so the index can tell the two apart. */
@@ -547,6 +554,8 @@ export function blankPage(rawPath: string, title?: string): WikiPage {
   const pagePath = normalizePath(rawPath);
   return {
     path: pagePath,
+    kind: "doc",
+    openEdit: true,
     title: title?.trim() || pagePath.split("/").pop()!.replace(/-/g, " "),
     header: "",
     eyebrow: pagePath.split("/").slice(0, -1).join(" · "),

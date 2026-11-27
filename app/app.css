@@ -2671,6 +2671,125 @@ button.tag:hover {
   margin-left: calc((100% + var(--fb-inset) - 100vw) / 2 + 24px);
   margin-right: calc((100% + var(--fb-inset) - 100vw) / 2 + 24px);
 }
+/* A cells page: the sheet fills the workbook area edge to edge. */
+.wiki .sheet.fill {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  display: flex;
+  flex-direction: column;
+}
+.wiki .sheet.fill .sheet-scroll {
+  flex: 1;
+  max-height: none;
+}
+/* Cells page: title bar + workbook filling the window below the search bar. */
+.workbook-page {
+  display: flex;
+  flex-direction: column;
+  height: calc(100dvh - 57px);
+}
+.wiki.workbook-page > * + * {
+  margin-top: 0;
+}
+.wiki .workbook-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.wiki .workbook-title {
+  font-weight: 600;
+  font-size: 15px;
+  color: var(--text);
+}
+.wiki .workbook {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+}
+.wiki .workbook-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  padding: 0 8px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-2);
+  overflow-x: auto;
+  flex: none;
+}
+.wiki .workbook-tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  color: var(--text-dim);
+  cursor: pointer;
+  white-space: nowrap;
+  border-bottom: 2px solid transparent;
+  user-select: none;
+}
+.wiki .workbook-tab:hover {
+  color: var(--text);
+}
+.wiki .workbook-tab.on {
+  color: var(--waccent);
+  background: var(--surface);
+  border-bottom-color: var(--waccent);
+}
+.wiki .workbook-tab-del,
+.wiki .workbook-tab-add {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: none;
+  color: var(--icon, #8f97a6);
+  cursor: pointer;
+  padding: 0;
+}
+.wiki .workbook-tab-del svg {
+  width: 12px;
+  height: 12px;
+}
+.wiki .workbook-tab-del {
+  opacity: 0;
+}
+.wiki .workbook-tab:hover .workbook-tab-del {
+  opacity: 1;
+}
+.wiki .workbook-tab-add {
+  padding: 0 10px;
+}
+.wiki .workbook-tab-add svg {
+  width: 15px;
+  height: 15px;
+}
+.wiki .workbook-tab-add:hover,
+.wiki .workbook-tab-del:hover {
+  color: var(--waccent);
+}
+.wiki .workbook-tab-input {
+  width: 120px;
+  margin: 3px 0;
+  padding: 0 8px;
+  border: 1px solid var(--waccent);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  outline: none;
+}
 .wiki .sheet.h-center {
   margin-left: auto;
   margin-right: auto;

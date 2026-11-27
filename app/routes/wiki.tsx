@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useRevalidator } from "react-router";
-import { Eye, EyeOff, FolderOpen, GripVertical, Lock, LogOut, Moon, Pencil, Plus, ShieldCheck, Sun, Trash2, Unlock, UserRound } from "lucide-react";
+import { Eye, EyeOff, FolderOpen, GripVertical, Lock, LogOut, Moon, Pencil, Plus, ShieldCheck, Sun, Trash2, Unlock, UserRound, Users } from "lucide-react";
 import { useTheme } from "next-themes";
 import type { Route } from "./+types/wiki";
 import {
@@ -25,6 +25,7 @@ import { Shell } from "~/components/wiki/shell";
 import { BlockList } from "~/components/wiki/block-editor";
 import { EditableText } from "~/components/wiki/editable";
 import { AccessControl } from "~/components/wiki/access-control";
+import { Workbook } from "~/components/wiki/workbook";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 
@@ -575,6 +576,72 @@ function PageHeader({
  */
 const unlockedProjects = new Map<string, string>();
 
+/**
+ * A cells page: no document body, just a slim title bar and a full-window
+ * workbook. Anyone who can see it may edit it unless an editor switches
+ * "Anyone can edit" off (open_edit); a locked page stays editor-only.
+ */
+function CellsPage({ page, editUnlocked, onDelete }: { page: WikiPage; editUnlocked: boolean; onDelete: () => void }) {
+  const [openEdit, setOpenEdit] = useState(page.openEdit);
+  useEffect(() => setOpenEdit(page.openEdit), [page.path, page.openEdit]);
+  const editable = editUnlocked || (openEdit && page.access !== "locked");
+
+  const toggleOpenEdit = () => {
+    const next = !openEdit;
+    setOpenEdit(next);
+    getStore()
+      .setOpenEdit(page.path, next)
+      .catch((e) => {
+        setOpenEdit(!next);
+        alert(e instanceof Error ? e.message : "Could not change who can edit.");
+      });
+  };
+
+  return (
+    <div className="wiki workbook-page">
+      <div className="workbook-head">
+        {editUnlocked ? (
+          <EditableText
+            value={page.title}
+            field="title"
+            pagePath={page.path}
+            editUnlocked={editUnlocked}
+            className="workbook-title"
+            placeholder="Page name"
+          />
+        ) : (
+          <div className="workbook-title">{page.title}</div>
+        )}
+        {editUnlocked && (
+          <div className="flex items-center gap-2">
+            <Button
+              variant="ghost"
+              size="xs"
+              title={openEdit ? "Anyone who can see this page can edit it" : "Only editors can edit this page"}
+              className={openEdit ? "text-waccent" : "text-text-faint"}
+              onClick={toggleOpenEdit}
+            >
+              {openEdit ? <Users /> : <Lock />}
+              {openEdit ? "Anyone can edit" : "Editors only"}
+            </Button>
+            <AccessControl scope="page" itemKey={page.path} name={page.title} current={page.access} />
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              title="Delete page"
+              className="text-text-faint hover:text-crit"
+              onClick={onDelete}
+            >
+              <Trash2 />
+            </Button>
+          </div>
+        )}
+      </div>
+      <Workbook pagePath={page.path} editable={editable} />
+    </div>
+  );
+}
+
 export default function WikiPage({ loaderData }: Route.ComponentProps) {
   const { editUnlocked } = useAuth();
   const location = useLocation();
@@ -700,6 +767,8 @@ export default function WikiPage({ loaderData }: Route.ComponentProps) {
             unlockedProjects.set(project.toLowerCase(), pw);
           }}
         />
+      ) : page.kind === "cells" ? (
+        <CellsPage page={page} editUnlocked={editUnlocked} onDelete={() => deletePage(page)} />
       ) : (
         <>
           <header className="page-hero">

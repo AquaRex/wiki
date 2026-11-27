@@ -207,6 +207,10 @@ interface SheetLayout {
   /** Fixed grid height in px; null = the default capped height. */
   height: number | null;
   align?: "left" | "center" | "right";
+  /** Fill the parent's height (a cells page) instead of the framed in-page box. */
+  fill?: boolean;
+  /** Overrides the edit-mode gate (a cells page open to every viewer). */
+  editable?: boolean;
 }
 
 export function Sheet(props: { pagePath: string; sheetKey: string } & SheetLayout) {
@@ -226,7 +230,8 @@ type MenuState = {
 
 function SheetGrid(props: { pagePath: string; sheetKey: string } & SheetLayout) {
   const { pagePath, sheetKey } = props;
-  const { editUnlocked } = useAuth();
+  const auth = useAuth();
+  const editUnlocked = props.editable ?? auth.editUnlocked;
   const [sheet, setSheet] = useState<SheetData | null>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
 
@@ -1268,7 +1273,7 @@ function SheetGrid(props: { pagePath: string; sheetKey: string } & SheetLayout) 
     <div
       className={[
         "sheet",
-        props.full ? "full" : "",
+        props.fill ? "fill" : props.full ? "full" : "",
         !props.full && props.width != null && props.align && props.align !== "left" ? `h-${props.align}` : "",
       ]
         .filter(Boolean)

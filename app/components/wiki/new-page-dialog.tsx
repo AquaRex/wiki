@@ -5,7 +5,7 @@ import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
 import { getStore } from "~/lib/store";
-import { folderList, normalizeSegment, type PageSummary, type ProjectMeta } from "~/lib/shared";
+import { folderList, normalizeSegment, type PageKind, type PageSummary, type ProjectMeta } from "~/lib/shared";
 
 type Kind = "page" | "folder";
 
@@ -30,6 +30,7 @@ export function NewPageDialog({
   const folders = useMemo(() => folderList(pages, project, meta), [pages, project, meta]);
 
   const [kind, setKind] = useState<Kind>("page");
+  const [pageKind, setPageKind] = useState<PageKind>("doc");
   const [name, setName] = useState("");
   const [title, setTitle] = useState("");
   const [busy, setBusy] = useState(false);
@@ -38,6 +39,7 @@ export function NewPageDialog({
   useEffect(() => {
     if (open) {
       setKind("page");
+      setPageKind("doc");
       setName("");
       setTitle("");
       setError("");
@@ -70,7 +72,7 @@ export function NewPageDialog({
         revalidator.revalidate();
         onOpenChange(false);
       } else {
-        const created = await getStore().createPage(`${project}/${rel}`, title);
+        const created = await getStore().createPage(`${project}/${rel}`, title, pageKind);
         revalidator.revalidate();
         onOpenChange(false);
         navigate(`/${created}`);
@@ -96,7 +98,9 @@ export function NewPageDialog({
           <DialogDescription>
             {parentFolder ? `Created in ${project}/${parentFolder}. ` : `Created in ${project}. `}
             {kind === "page"
-              ? "Drag it in the index to file it into a folder later."
+              ? pageKind === "cells"
+                ? "A full-window spreadsheet with tabs. Anyone who can see it can edit it unless you switch that off."
+                : "Drag it in the index to file it into a folder later."
               : "An empty folder to organise pages into. Drag it in the index to move it later."}
           </DialogDescription>
         </DialogHeader>
@@ -118,6 +122,28 @@ export function NewPageDialog({
               ))}
             </div>
           </div>
+          {kind === "page" && (
+            <div className="grid gap-2">
+              <Label>Page type</Label>
+              <div className="flex gap-2">
+                {([
+                  ["doc", "Document"],
+                  ["cells", "Cells"],
+                ] as [PageKind, string][]).map(([option, label]) => (
+                  <Button
+                    key={option}
+                    type="button"
+                    variant={pageKind === option ? "default" : "outline"}
+                    size="sm"
+                    className="flex-1"
+                    onClick={() => setPageKind(option)}
+                  >
+                    {label}
+                  </Button>
+                ))}
+              </div>
+            </div>
+          )}
           <div className="grid gap-2">
             <Label htmlFor="new-page-name">{kind === "page" ? "Page name" : "Folder name"}</Label>
             <Input

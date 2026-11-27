@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useRevalidator } from "react-router";
-import { Check, ChevronRight, EyeOff, FileText, FolderClosed, FolderOpen, Globe, GripVertical, Lock, Pencil, Plus, Trash2, UserRound } from "lucide-react";
+import { Check, ChevronRight, EyeOff, FileText, Sheet as SheetIcon, FolderClosed, FolderOpen, Globe, GripVertical, Lock, Pencil, Plus, Trash2, UserRound } from "lucide-react";
 import { getStore, type AccessScope } from "~/lib/store";
 import { GrantList } from "./grant-list";
 import {
@@ -226,6 +226,8 @@ function TreeItem({
         ) : (
           <FolderClosed className="size-3.5 shrink-0 text-text-faint" />
         )
+      ) : node.page?.kind === "cells" ? (
+        <SheetIcon className="size-3.5 shrink-0 text-text-faint" />
       ) : (
         <FileText className="size-3.5 shrink-0 text-text-faint" />
       )}

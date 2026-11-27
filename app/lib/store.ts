@@ -28,6 +28,7 @@ import {
   type TermDef,
   type WikiPage,
   type AccessLevel,
+  type PageKind,
 } from "./shared";
 
 /**
@@ -73,7 +74,7 @@ export interface WikiStore {
   getPage(rawPath: string): Promise<WikiPage | null>;
   /** Fetches the freshest copy of a page, applies `mutate`, and persists it. */
   updatePage(rawPath: string, mutate: (page: WikiPage) => void): Promise<void>;
-  createPage(rawPath: string, title?: string): Promise<string>;
+  createPage(rawPath: string, title?: string, kind?: PageKind): Promise<string>;
   deletePage(rawPath: string): Promise<void>;
   /** Sidebar ordering, locks and explicit folders for a project. */
   getMeta(project: string): Promise<ProjectMeta>;
@@ -101,6 +102,12 @@ export interface WikiStore {
   getSheet(pagePath: string, sheetKey: string): Promise<SheetData | null>;
   /** Saves a sheet (signed-in only, refused on a locked/withheld page). */
   saveSheet(pagePath: string, sheetKey: string, data: SheetData): Promise<void>;
+  /** Cells pages: who may edit, and the workbook's tabs (one sheet row each). */
+  setOpenEdit(pagePath: string, open: boolean): Promise<void>;
+  getWorkbookTabs(pagePath: string): Promise<string[]>;
+  saveWorkbookTabs(pagePath: string, tabs: string[]): Promise<void>;
+  renameSheet(pagePath: string, from: string, to: string): Promise<void>;
+  deleteSheet(pagePath: string, sheetKey: string): Promise<void>;
   search(query: string): Promise<SearchResult[]>;
   /**
    * Verifies a locked page's password server-side and, on success, returns the
@@ -145,6 +152,9 @@ export interface WikiStore {
   invalidate(): void;
 }
 
+/** Sheet row holding a cells page's ordered tab list (reserved key). */
+const WORKBOOK_MANIFEST = "__workbook";
+
 const PUBLIC_BUCKET = "wiki-public";
 const PRIVATE_BUCKET = "wiki-private";
 const SIGNED_URL_TTL = 3600;
@@ -158,6 +168,9 @@ interface PageRow {
   lede: string;
   tags: string[];
   blocks: { id: string; text: string }[];
+  /** Absent until the kind/open_edit columns exist (schema.sql). */
+  kind?: PageKind;
+  open_edit?: boolean;
   access: AccessLevel;
   own_access: AccessLevel;
   is_locked: boolean;
@@ -191,6 +204,8 @@ interface UserRow {
 function rowToPage(row: PageRow): WikiPage {
   return {
     path: `${row.project_slug}/${row.rel}`,
+    kind: row.kind ?? "doc",
+    openEdit: row.open_edit ?? true,
     title: row.title,
     header: row.header ?? "",
     eyebrow: row.eyebrow,
@@ -261,7 +276,7 @@ class SupabaseStore implements WikiStore {
   async listPages() {
     const pages = await this.pages();
     return Array.from(pages.values())
-      .map((p) => ({ path: p.path, title: p.title, access: p.access, ownAccess: p.ownAccess }))
+      .map((p) => ({ path: p.path, title: p.title, kind: p.kind, access: p.access, ownAccess: p.ownAccess }))
       .sort((a, b) => a.path.localeCompare(b.path, undefined, { sensitivity: "base" }));
   }
 
@@ -272,6 +287,7 @@ class SupabaseStore implements WikiStore {
       .map((p) => ({
         path: p.path,
         title: p.title,
+        kind: p.kind,
         access: p.access,
         ownAccess: p.ownAccess,
         lede: p.lede,
@@ -324,7 +340,7 @@ class SupabaseStore implements WikiStore {
     this.globalDefs = null;
   }
 
-  async createPage(rawPath: string, title?: string) {
+  async createPage(rawPath: string, title?: string, kind: PageKind = "doc") {
     const existing = await this.getPage(rawPath);
     if (existing) {
       return existing.path;
@@ -343,7 +359,11 @@ class SupabaseStore implements WikiStore {
       eyebrow: page.eyebrow,
       lede: page.lede,
       tags: page.tags,
-      blocks: page.blocks,
+      // A cells page keeps its content in the sheets table, not in blocks.
+      blocks: kind === "cells" ? [] : page.blocks,
+      // Only sent for cells pages, so doc pages keep working on a database
+      // that hasn't had the kind column added yet.
+      ...(kind === "cells" ? { kind } : {}),
       // A new page starts public; it inherits its project's access at read time
       // via page_effective_access, so no per-row stamping is needed here.
       access: "public",
@@ -498,6 +518,16 @@ class SupabaseStore implements WikiStore {
         .eq("project_slug", from.project)
         .eq("rel", from.rel);
       fail(`Could not move ${move.from}`, error);
+      // Sheets and boards are keyed by the page's path, so they move with it —
+      // otherwise a moved page (above all a cells page) loses its data.
+      for (const table of ["sheets", "boards"] as const) {
+        const { error: dataError } = await supabase
+          .from(table)
+          .update({ project_slug: to.project, rel: to.rel })
+          .eq("project_slug", from.project)
+          .eq("rel", from.rel);
+        fail(`Could not move the ${table} of ${move.from}`, dataError);
+      }
       cache.delete(move.from.toLowerCase());
       cache.set(move.to.toLowerCase(), { ...page, path: move.to });
     }
@@ -629,6 +659,61 @@ class SupabaseStore implements WikiStore {
       { onConflict: "project_slug,rel,sheet_key" }
     );
     fail("Could not save sheet", error);
+  }
+
+  async setOpenEdit(pagePath: string, open: boolean): Promise<void> {
+    const { project, rel } = splitPath(normalizePath(pagePath));
+    const { error } = await supabase.from("pages").update({ open_edit: open }).eq("project_slug", project).eq("rel", rel);
+    fail("Could not change who can edit", error);
+    const page = await this.getPage(pagePath);
+    if (page) {
+      (await this.pages()).set(page.path.toLowerCase(), { ...page, openEdit: open });
+    }
+  }
+
+  /** A cells page's tab names in order. Kept in a manifest row beside the tab
+   *  rows; falls back to the existing tab rows, then a single "Sheet1". */
+  async getWorkbookTabs(pagePath: string): Promise<string[]> {
+    const { project, rel } = splitPath(normalizePath(pagePath));
+    const { data, error } = await supabase
+      .from("sheets")
+      .select("sheet_key,data")
+      .eq("project_slug", project)
+      .eq("rel", rel);
+    fail("Could not load the workbook", error);
+    const rows = data ?? [];
+    const manifest = rows.find((r) => r.sheet_key === WORKBOOK_MANIFEST)?.data as { tabs?: string[] } | undefined;
+    if (manifest?.tabs?.length) {
+      return manifest.tabs;
+    }
+    const keys = rows.map((r) => r.sheet_key as string).filter((k) => k !== WORKBOOK_MANIFEST);
+    return keys.length ? keys.sort() : ["Sheet1"];
+  }
+
+  async saveWorkbookTabs(pagePath: string, tabs: string[]): Promise<void> {
+    await this.saveSheet(pagePath, WORKBOOK_MANIFEST, { tabs } as unknown as SheetData);
+  }
+
+  async renameSheet(pagePath: string, from: string, to: string): Promise<void> {
+    const { project, rel } = splitPath(normalizePath(pagePath));
+    const { error } = await supabase
+      .from("sheets")
+      .update({ sheet_key: to, updated_at: new Date().toISOString() })
+      .eq("project_slug", project)
+      .eq("rel", rel)
+      .eq("sheet_key", from);
+    fail("Could not rename the sheet", error);
+  }
+
+  async deleteSheet(pagePath: string, sheetKey: string): Promise<void> {
+    const { project, rel } = splitPath(normalizePath(pagePath));
+    const { error } = await supabase
+      .from("sheets")
+      .delete()
+      .eq("project_slug", project)
+      .eq("rel", rel)
+      .eq("sheet_key", sheetKey);
+    fail("Could not delete the sheet", error);
   }
 
   async search(query: string) {

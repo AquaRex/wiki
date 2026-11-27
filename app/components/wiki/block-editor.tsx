@@ -412,6 +412,8 @@ function BlockEditorPanel({
   const previewCtx = useMemo<RenderContext>(() => {
     const draftPage: WikiPage = {
       path: ctx.currentPath,
+      kind: "doc",
+      openEdit: true,
       title: "",
       header: "",
       eyebrow: "",
