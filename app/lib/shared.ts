@@ -230,11 +230,25 @@ export interface SheetCell {
   size?: number;
   /** Horizontal text alignment; absent = left. */
   align?: "left" | "center" | "right";
+  /** Rich text: styled runs whose texts join to `v` (e.g. one bold word pasted
+   *  from Sheets). Dropped when the cell's text is edited. */
+  runs?: SheetRun[];
   /** Thicker borders on individual edges (top/bottom/left/right). */
   bt?: boolean;
   bb?: boolean;
   bl?: boolean;
   br?: boolean;
+}
+
+/** One styled stretch of a rich-text cell. */
+export interface SheetRun {
+  t: string;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  strike?: boolean;
+  /** Tone name or #hex, like SheetCell.color. */
+  color?: string;
 }
 
 /** The whole spreadsheet, stored as jsonb in the sheets table. */

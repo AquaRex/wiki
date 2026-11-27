@@ -450,6 +450,10 @@
     --fb-inset: 264px;
   }
 }
+/* Collapsed sidebar: full-bleed blocks reach the left edge too. */
+.sidebar-collapsed .wiki {
+  --fb-inset: 0px;
+}
 .wiki .html-embed.full,
 .wiki .roadmap.full {
   width: calc(100vw - var(--fb-inset));
@@ -2991,7 +2995,8 @@ button.tag:hover {
   height: 100%;
   border: none;
   outline: none;
-  background: var(--surface);
+  /* Transparent so the cell keeps its own fill and text colour while editing. */
+  background: transparent;
   color: inherit;
   font-family: var(--font-mono);
   font-size: inherit;
@@ -3011,12 +3016,10 @@ button.tag:hover {
 .wiki .sheet-edit-wrap .sheet-input {
   position: absolute;
   inset: 0;
-  background: var(--surface);
 }
 .wiki .sheet-input.transparent-text {
   color: transparent;
   background: transparent;
-  caret-color: var(--text);
   box-shadow: none;
   z-index: 1;
 }
@@ -3031,10 +3034,16 @@ button.tag:hover {
   overflow: hidden;
   display: flex;
   align-items: center;
-  color: #fff;
-  background: var(--surface);
+  color: inherit;
   box-shadow: inset 0 0 0 2px var(--waccent);
   pointer-events: none;
+}
+
+/* Rich-text cell: styled runs laid out as one line of text. */
+.wiki .sheet-runs {
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Down-caret hint on a list cell's value. */

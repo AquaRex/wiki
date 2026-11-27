@@ -1,4 +1,4 @@
-import type { SheetCell, SheetCellType } from "~/lib/shared";
+import type { SheetCell, SheetCellType, SheetRun } from "~/lib/shared";
 
 /** A pasted block: one optional cell per position, plus column widths when the
  *  source (Google Sheets / Excel HTML) provides them. */
@@ -58,12 +58,8 @@ export function parseClipboardHtml(html: string): PastedGrid | null {
 function readCell(td: HTMLElement, basePt: number): PastedCell {
   td.querySelectorAll("br").forEach((br) => br.replaceWith("\n"));
   const style = parseStyle(td.getAttribute("style") ?? "");
-  // Rich text: Sheets wraps styled runs in spans — take the first run's style as the cell's.
-  const run = td.querySelector("span[style]");
-  const runStyle = run ? parseStyle(run.getAttribute("style") ?? "") : {};
-  const pick = (key: string) => style[key] ?? runStyle[key];
-
-  const cell: PastedCell = { v: (td.textContent ?? "").replace(/ /g, " ") };
+  const runs = readRuns(td, runStyleOf({ t: "" }, style));
+  const cell: PastedCell = { v: runs.map((r) => r.t).join("") };
 
   const formula = td.getAttribute("data-sheets-formula");
   if (formula) {
@@ -71,30 +67,91 @@ function readCell(td: HTMLElement, basePt: number): PastedCell {
     cell.v = markR1C1(formula);
   }
 
-  const bg = themeBg(toHex(pick("background-color") ?? pick("background")));
+  const bg = themeBg(toHex(style["background-color"] ?? style["background"]));
   if (bg) {
     cell.bg = bg;
   }
-  const color = themeText(toHex(pick("color")));
-  if (color) {
-    cell.color = color;
+
+  // Text styling shared by the whole text becomes the cell's own style; when it
+  // varies (one bold word, a red phrase) the runs are kept as rich text.
+  const shared = <K extends keyof SheetRun>(key: K) =>
+    runs.length > 0 && runs.every((r) => r[key] === runs[0][key]) ? runs[0][key] : undefined;
+  const uniform = (["bold", "italic", "color", "underline", "strike"] as const).every(
+    (key) => runs.length === 0 || shared(key) !== undefined || runs.every((r) => !r[key])
+  );
+  cell.bold = shared("bold") || undefined;
+  cell.italic = shared("italic") || undefined;
+  cell.color = shared("color") || undefined;
+  const decorated = runs.some((r) => r.underline || r.strike);
+  if (!formula && (!uniform || decorated)) {
+    cell.runs = runs;
   }
-  const weight = pick("font-weight");
-  if (weight === "bold" || parseInt(weight ?? "", 10) >= 600) {
-    cell.bold = true;
-  }
-  if (pick("font-style") === "italic") {
-    cell.italic = true;
-  }
-  const pt = parsePt(`font-size:${pick("font-size") ?? ""}`);
+
+  const firstSpan = td.querySelector("span[style]");
+  const spanStyle = firstSpan ? parseStyle(firstSpan.getAttribute("style") ?? "") : {};
+  const pt = parsePt(`font-size:${style["font-size"] ?? spanStyle["font-size"] ?? ""}`);
   if (pt && Math.abs(pt - basePt) > 0.5) {
     cell.size = Math.round((pt * 4) / 3);
   }
-  const align = pick("text-align");
+  const align = style["text-align"];
   if (align === "center" || align === "right") {
     cell.align = align;
   }
   return cell;
+}
+
+/** Walks a cell's nodes into styled text runs, merging neighbours that match. */
+function readRuns(node: Node, inherited: SheetRun): SheetRun[] {
+  const runs: SheetRun[] = [];
+  const push = (run: SheetRun) => {
+    const last = runs[runs.length - 1];
+    if (last && sameStyle(last, run)) {
+      last.t += run.t;
+    } else if (run.t) {
+      runs.push({ ...run });
+    }
+  };
+  node.childNodes.forEach((child) => {
+    if (child.nodeType === Node.TEXT_NODE) {
+      push({ ...inherited, t: (child.textContent ?? "").replace(/\u00a0/g, " ") });
+    } else if (child instanceof HTMLElement) {
+      const tag = child.tagName.toLowerCase();
+      const base: SheetRun = {
+        ...inherited,
+        bold: inherited.bold || tag === "b" || tag === "strong" || undefined,
+        italic: inherited.italic || tag === "i" || tag === "em" || undefined,
+        underline: inherited.underline || tag === "u" || undefined,
+        strike: inherited.strike || tag === "s" || tag === "strike" || tag === "del" || undefined,
+      };
+      readRuns(child, runStyleOf(base, parseStyle(child.getAttribute("style") ?? ""))).forEach(push);
+    }
+  });
+  return runs;
+}
+
+/** Applies an element's inline CSS on top of the style it inherits. */
+function runStyleOf(inherited: SheetRun, style: Record<string, string>): SheetRun {
+  const run: SheetRun = { ...inherited, t: "" };
+  const weight = style["font-weight"];
+  if (weight) {
+    run.bold = weight === "bold" || parseInt(weight, 10) >= 600 || undefined;
+  }
+  if (style["font-style"]) {
+    run.italic = style["font-style"] === "italic" || undefined;
+  }
+  const deco = style["text-decoration"] ?? style["text-decoration-line"];
+  if (deco) {
+    run.underline = deco.includes("underline") || undefined;
+    run.strike = deco.includes("line-through") || undefined;
+  }
+  if (style["color"]) {
+    run.color = themeText(toHex(style["color"]));
+  }
+  return run;
+}
+
+function sameStyle(a: SheetRun, b: SheetRun): boolean {
+  return a.bold === b.bold && a.italic === b.italic && a.underline === b.underline && a.strike === b.strike && a.color === b.color;
 }
 
 /** A pasted cell; `formulaValue` is the value Sheets displayed for a formula. */

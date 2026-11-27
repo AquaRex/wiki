@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useLocation } from "react-router";
 import { useTheme } from "next-themes";
-import { Grid2x2, Moon, Sun, Pencil, LogOut, Plus, Braces, ShieldCheck, UserRound } from "lucide-react";
+import { Grid2x2, Moon, Sun, Pencil, LogOut, Plus, Braces, ShieldCheck, UserRound, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { Button } from "~/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "~/components/ui/popover";
 import { projectDisplayName, type PageSummary } from "~/lib/shared";
@@ -12,6 +12,8 @@ import { Avatar } from "./avatar";
 import { NewPageDialog } from "./new-page-dialog";
 import { SearchBox } from "./search-box";
 import { PageTree } from "./page-tree";
+
+const SIDEBAR_KEY = "wiki-sidebar-collapsed";
 
 export function Shell({
   pages,
@@ -33,17 +35,41 @@ export function Shell({
   // Which folder the dialog creates into — "" is the project root, which is what
   // the toolbar button always uses; a folder's context menu sets its own rel.
   const [newPageParent, setNewPageParent] = useState("");
+  // Collapsed sidebar is remembered per browser. Read after mount so the
+  // prerendered markup and the first client render agree.
+  const [collapsed, setCollapsed] = useState(false);
+  useEffect(() => setCollapsed(localStorage.getItem(SIDEBAR_KEY) === "1"), []);
+  const toggleSidebar = () => {
+    setCollapsed((c) => {
+      localStorage.setItem(SIDEBAR_KEY, c ? "0" : "1");
+      return !c;
+    });
+  };
 
   return (
-    <div className="flex min-h-screen">
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-[264px] flex-col border-r border-border bg-sidebar md:flex">
+    <div className={`flex min-h-screen${collapsed ? " sidebar-collapsed" : ""}`}>
+      <aside
+        className={`fixed inset-y-0 left-0 z-30 hidden w-[264px] flex-col border-r border-border bg-sidebar ${
+          collapsed ? "" : "md:flex"
+        }`}
+      >
         <div className="border-b border-border px-4 py-4">
-          <Link
-            to="/"
-            className="flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-text-faint hover:text-waccent"
-          >
-            <Grid2x2 className="size-3" /> {wikiConfig.siteName} · All projects
-          </Link>
+          <div className="flex items-center justify-between gap-2">
+            <Link
+              to="/"
+              className="flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-text-faint hover:text-waccent"
+            >
+              <Grid2x2 className="size-3" /> {wikiConfig.siteName} · All projects
+            </Link>
+            <button
+              type="button"
+              title="Collapse sidebar"
+              onClick={toggleSidebar}
+              className="text-text-faint hover:text-waccent"
+            >
+              <PanelLeftClose className="size-4" />
+            </button>
+          </div>
           <Link to={`/${project}`} className="mt-2 block">
             <div className="font-heading text-[19px] font-bold uppercase tracking-tight">{projectDisplayName(project)}</div>
           </Link>
@@ -210,8 +236,18 @@ export function Shell({
           )}
         </div>
       </aside>
-      <main className="min-w-0 flex-1 md:ml-[264px]">
+      <main className={`min-w-0 flex-1 ${collapsed ? "" : "md:ml-[264px]"}`}>
         <div className="sticky top-0 z-40 flex justify-center border-b border-border bg-background/85 px-6 py-2.5 backdrop-blur">
+          {collapsed && (
+            <button
+              type="button"
+              title="Show sidebar"
+              onClick={toggleSidebar}
+              className="absolute left-4 top-1/2 hidden -translate-y-1/2 text-text-faint hover:text-waccent md:block"
+            >
+              <PanelLeftOpen className="size-4" />
+            </button>
+          )}
           <SearchBox project={project} className="w-full max-w-2xl" />
         </div>
         {children}

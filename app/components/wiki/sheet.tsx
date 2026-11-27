@@ -545,7 +545,9 @@ function SheetGrid(props: { pagePath: string; sheetKey: string } & SheetLayout) 
 
   const setCellValue = (c: number, r: number, v: string) => {
     const next = cloneSheet();
-    setCell(next, c, r, { v });
+    // Rich-text runs describe the old text; once the text changes they no longer fit.
+    const changed = v !== (sheet.cells[cellRef(c, r)]?.v ?? "");
+    setCell(next, c, r, changed ? { v, runs: undefined } : { v });
     commit(next);
   };
 
@@ -1945,7 +1947,7 @@ function SheetGrid(props: { pagePath: string; sheetKey: string } & SheetLayout) 
                           autoFocus
                           ref={editInputRef}
                           className={`sheet-input${activeFormula ? " transparent-text" : ""}`}
-                          style={{ textAlign: cell?.align }}
+                          style={{ textAlign: cell?.align, caretColor: colorToCss(cell?.color) ?? "var(--text)" }}
                           defaultValue={editValue.current}
                           onChange={(e) => {
                             editValue.current = e.target.value;
@@ -1990,7 +1992,25 @@ function SheetGrid(props: { pagePath: string; sheetKey: string } & SheetLayout) 
                           cell?.align === "center" ? "center" : cell?.align === "right" ? "flex-end" : undefined;
                         return (
                           <span className={`sheet-value${isErr ? " err" : ""}`} style={{ justifyContent: justify }}>
-                            {type === "list" && shown ? (
+                            {cell?.runs && !raw.startsWith("=") && type === "normal" ? (
+                              <span className="sheet-runs">
+                                {cell.runs.map((run, i) => (
+                                  <span
+                                    key={i}
+                                    style={{
+                                      fontWeight: run.bold ? 700 : undefined,
+                                      fontStyle: run.italic ? "italic" : undefined,
+                                      color: colorToCss(run.color),
+                                      textDecoration:
+                                        [run.underline && "underline", run.strike && "line-through"].filter(Boolean).join(" ") ||
+                                        undefined,
+                                    }}
+                                  >
+                                    {run.t}
+                                  </span>
+                                ))}
+                              </span>
+                            ) : type === "list" && shown ? (
                               <span className="sheet-chip">
                                 {shown}
                                 <span className="sheet-list-caret">▾</span>
@@ -2688,6 +2708,7 @@ const CLEAR_CELL: Partial<SheetCell> = {
   italic: undefined,
   size: undefined,
   align: undefined,
+  runs: undefined,
   bt: undefined,
   bb: undefined,
   bl: undefined,
