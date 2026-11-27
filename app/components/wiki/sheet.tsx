@@ -13,6 +13,8 @@ import {
   Copy,
   Grid2x2,
   Italic,
+  Maximize2,
+  Minimize2,
   PanelBottom,
   PanelLeft,
   PanelRight,
@@ -23,6 +25,8 @@ import {
   Table,
   Undo2,
   X,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
 import { getStore } from "~/lib/store";
 import { useAuth } from "~/lib/auth";
@@ -207,6 +211,11 @@ type MenuState = {
 function SheetGrid({ pagePath, sheetKey }: { pagePath: string; sheetKey: string }) {
   const { editUnlocked } = useAuth();
   const [sheet, setSheet] = useState<SheetData | null>(null);
+  const [fullscreen, setFullscreen] = useState(false);
+  /** A viewer's own zoom; editors save theirs to the sheet instead. */
+  const [viewerZoom, setViewerZoom] = useState<number | null>(null);
+  /** True while Esc belongs to an open menu / dropdown / cell edit, not fullscreen. */
+  const escTaken = useRef(false);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
 
   const [sel, setSel] = useState<Rect | null>(null);
@@ -283,6 +292,24 @@ function SheetGrid({ pagePath, sheetKey }: { pagePath: string; sheetKey: string 
       cancelled = true;
     };
   }, [pagePath, sheetKey]);
+
+  useEffect(() => {
+    if (!fullscreen) {
+      return;
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented && !escTaken.current) {
+        setFullscreen(false);
+      }
+    };
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = overflow;
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [fullscreen]);
 
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const undoStack = useRef<SheetData[]>([]);
@@ -1168,8 +1195,45 @@ function SheetGrid({ pagePath, sheetKey }: { pagePath: string; sheetKey: string 
 
   const active = activeCell();
 
+  escTaken.current = !!menu || !!editing;
+  const zoom = viewerZoom ?? sheet.zoom ?? 1;
+  const setZoom = (z: number) => {
+    const next = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round(z * 10) / 10));
+    if (editUnlocked) {
+      scheduleSave({ ...sheet, zoom: next });
+    } else {
+      setViewerZoom(next);
+    }
+  };
+  const viewControls = (
+    <>
+      <button className="sheet-fmt-btn" title="Zoom out" disabled={zoom <= ZOOM_MIN} onClick={() => setZoom(zoom - 0.1)}>
+        <ZoomOut />
+      </button>
+      <button className="sheet-fmt-btn sheet-zoom-label" title="Reset zoom" onClick={() => setZoom(1)}>
+        {Math.round(zoom * 100)}%
+      </button>
+      <button className="sheet-fmt-btn" title="Zoom in" disabled={zoom >= ZOOM_MAX} onClick={() => setZoom(zoom + 0.1)}>
+        <ZoomIn />
+      </button>
+      <button
+        className="sheet-fmt-btn"
+        title={fullscreen ? "Exit fullscreen (Esc)" : "Fullscreen"}
+        onClick={() => setFullscreen((f) => !f)}
+      >
+        {fullscreen ? <Minimize2 /> : <Maximize2 />}
+      </button>
+    </>
+  );
+
   return (
-    <div className="sheet" onContextMenu={(e) => e.preventDefault()}>
+    <div className={`sheet${fullscreen ? " fullscreen" : ""}`} onContextMenu={(e) => e.preventDefault()}>
+      {!editUnlocked && (
+        <div className="sheet-formatbar">
+          <span className="sheet-fmt-grow" />
+          {viewControls}
+        </div>
+      )}
       {editUnlocked && (
         <div className="sheet-formatbar">
           <button className="sheet-fmt-btn" title="Undo (Ctrl+Z)" disabled={undoStack.current.length === 0} onClick={undo}>
@@ -1310,6 +1374,7 @@ function SheetGrid({ pagePath, sheetKey }: { pagePath: string; sheetKey: string 
               <span className="sheet-bar-empty">—</span>
             )}
           </span>
+          {viewControls}
         </div>
       )}
       <div
@@ -1353,7 +1418,7 @@ function SheetGrid({ pagePath, sheetKey }: { pagePath: string; sheetKey: string 
           disarm();
         }}
       >
-        <div className="sheet-grid" style={{ width: totalWidth }}>
+        <div className="sheet-grid" style={{ width: totalWidth, zoom }}>
           {/* Header row: corner + column letters */}
           <div className="sheet-row sheet-head-row">
             <div className="sheet-corner" style={{ width: ROW_HEADER_W, zIndex: 20 }} />
@@ -1418,7 +1483,7 @@ function SheetGrid({ pagePath, sheetKey }: { pagePath: string; sheetKey: string 
                   <span
                     className="sheet-col-resize"
                     onMouseDown={(e) =>
-                      startResize(e, "col", c, widthOf(c), (px) => {
+                      startResize(e, "col", c, widthOf(c), zoom, (px) => {
                         const next = cloneSheet();
                         next.colWidths = { ...next.colWidths, [c]: px };
                         commit(next);
@@ -1494,7 +1559,7 @@ function SheetGrid({ pagePath, sheetKey }: { pagePath: string; sheetKey: string 
                   <span
                     className="sheet-row-resize"
                     onMouseDown={(e) =>
-                      startResize(e, "row", r, heightOf(r), (px) => {
+                      startResize(e, "row", r, heightOf(r), zoom, (px) => {
                         const next = cloneSheet();
                         next.rowHeights = { ...next.rowHeights, [r]: px };
                         commit(next);
@@ -1715,6 +1780,7 @@ function SheetGrid({ pagePath, sheetKey }: { pagePath: string; sheetKey: string 
                       <ListDropdown
                         value={cell?.v ?? ""}
                         options={list}
+                        zoom={zoom}
                         onPick={(v) => {
                           setCellValue(c, r, v);
                           setEditing(null);
@@ -2158,11 +2224,13 @@ function ColorMenuItem({
 function ListDropdown({
   value,
   options,
+  zoom,
   onPick,
   onClose,
 }: {
   value: string;
   options: string[];
+  zoom: number;
   onPick: (v: string) => void;
   onClose: () => void;
 }) {
@@ -2174,7 +2242,8 @@ function ListDropdown({
     const cell = anchorRef.current?.parentElement;
     if (cell) {
       const r = cell.getBoundingClientRect();
-      setPos({ left: r.left, top: r.bottom, width: r.width });
+      // Fixed positions inside the zoomed grid are scaled again, so undo the zoom.
+      setPos({ left: r.left / zoom, top: r.bottom / zoom, width: r.width / zoom });
     }
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -2183,7 +2252,7 @@ function ListDropdown({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, zoom]);
 
   return (
     <>
@@ -2296,6 +2365,9 @@ const CLEAR_CELL: Partial<SheetCell> = {
   bl: undefined,
   br: undefined,
 };
+
+const ZOOM_MIN = 0.5;
+const ZOOM_MAX = 2;
 
 const ROW_HEADER_W = 44;
 const HEADER_ROW_H = 30;
@@ -2505,6 +2577,7 @@ function startResize(
   axis: "col" | "row",
   index: number,
   start: number,
+  zoom: number,
   onCommit: (px: number) => void
 ) {
   e.preventDefault();
@@ -2512,7 +2585,7 @@ function startResize(
   const origin = axis === "col" ? e.clientX : e.clientY;
   let latest = start;
   const move = (ev: MouseEvent) => {
-    const delta = (axis === "col" ? ev.clientX : ev.clientY) - origin;
+    const delta = ((axis === "col" ? ev.clientX : ev.clientY) - origin) / zoom;
     latest = Math.max(axis === "col" ? 40 : 18, Math.round(start + delta));
     onCommit(latest);
   };

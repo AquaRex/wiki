@@ -255,6 +255,8 @@ export interface SheetData {
    *  scrollbars only appear once content actually extends past the view. */
   minCols?: number;
   minRows?: number;
+  /** Display scale of the grid (1 = 100%); set by editors to fit the page. */
+  zoom?: number;
 }
 
 export const SHEET_MIN_VIEW_COLS = 8;
