@@ -1929,7 +1929,20 @@ function renderDirective(dir: DirectiveLines, ctx: RenderContext): React.ReactNo
     // hold several sheets; the sheet's data lives in its own table row, keyed by
     // page + key, loaded after the page (RLS withholds a private page's sheet).
     case "cells": {
-      return <Sheet key={k()} pagePath={ctx.currentPath} sheetKey={dir.param} />;
+      // Full content width by default; (w=max) keeps the text column, (w=N) a fixed width.
+      const b = parseBoxParams(dir.param);
+      const fixed = !b.widthAuto && b.width !== null;
+      return (
+        <Sheet
+          key={k()}
+          pagePath={ctx.currentPath}
+          sheetKey={dir.param.replace(/\([^)]+\)/g, "").trim()}
+          full={!fixed}
+          width={fixed && b.width !== "max" ? b.width : null}
+          height={b.height}
+          align={b.align.set ? b.align.h : undefined}
+        />
+      );
     }
     case "infobox": {
       // The title may carry an image-style pin token — `:::infobox Name >v` —

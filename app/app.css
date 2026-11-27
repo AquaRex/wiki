@@ -2663,19 +2663,20 @@ button.tag:hover {
   padding: 10px;
   overflow: hidden;
 }
-/* Fullscreen: covers the page (above the z-40 header, below z-50 dialogs). */
-.wiki .sheet.fullscreen {
-  position: fixed;
-  inset: 0;
-  z-index: 45;
-  margin: 0;
-  border-radius: 0;
-  display: flex;
-  flex-direction: column;
+/* Default :::cells width: break out of the text column to fill the content
+   area (viewport − sidebar), keeping a 24px gap at each edge. */
+.wiki .sheet.full {
+  width: calc(100vw - var(--fb-inset) - 48px);
+  max-width: none;
+  margin-left: calc((100% + var(--fb-inset) - 100vw) / 2 + 24px);
+  margin-right: calc((100% + var(--fb-inset) - 100vw) / 2 + 24px);
 }
-.wiki .sheet.fullscreen .sheet-scroll {
-  flex: 1;
-  max-height: none;
+.wiki .sheet.h-center {
+  margin-left: auto;
+  margin-right: auto;
+}
+.wiki .sheet.h-right {
+  margin-left: auto;
 }
 .wiki .sheet-zoom-label {
   min-width: 48px;
@@ -3091,6 +3092,130 @@ button.tag:hover {
 .wiki .sheet-border {
   position: relative;
   display: inline-flex;
+}
+/* Text / fill colour buttons: icon over a bar showing the active cell's colour. */
+.wiki .sheet-color-btn {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+}
+.wiki .sheet-color-btn svg {
+  width: 15px;
+  height: 15px;
+}
+.wiki .sheet-color-bar {
+  width: 16px;
+  height: 3px;
+  border-radius: 1px;
+  background: var(--text);
+}
+.wiki .sheet-border-pop.sheet-bar-colorpop {
+  display: block;
+  width: 220px;
+}
+/* Alternating colours + conditional formatting popovers. */
+.wiki .sheet-band-presets {
+  display: flex;
+  gap: 6px;
+  padding: 4px 4px 8px;
+}
+.wiki .sheet-band-preset {
+  display: flex;
+  flex-direction: column;
+  width: 26px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--surface);
+  cursor: pointer;
+}
+.wiki .sheet-band-preset span {
+  flex: 1;
+}
+.wiki .sheet-band-preset.off {
+  align-items: center;
+  justify-content: center;
+  color: var(--icon, #8f97a6);
+}
+.wiki .sheet-band-preset.off svg {
+  width: 14px;
+  height: 14px;
+}
+.wiki .sheet-band-preset:hover {
+  border-color: var(--waccent);
+}
+.wiki .sheet-swatch-picker {
+  position: relative;
+}
+.wiki .sheet-swatch-pick {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+}
+.wiki .sheet-swatch-pick:hover {
+  background: var(--surface);
+}
+.wiki .sheet-swatch-pick .sheet-swatch {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.wiki .sheet-swatch-picker-pop {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 2;
+  width: 220px;
+  padding: 4px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  box-shadow: var(--card-shadow);
+}
+.wiki .sheet-border-pop.sheet-cond-pop {
+  display: block;
+  width: 440px;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+.wiki .sheet-cond-rule {
+  padding: 6px 4px;
+  border-top: 1px solid var(--border);
+}
+.wiki .sheet-cond-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.wiki .sheet-cond-line + .sheet-cond-line {
+  margin-top: 4px;
+}
+.wiki .sheet-cond-input {
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  min-width: 0;
+}
+.wiki .sheet-cond-range {
+  width: 90px;
+}
+.wiki .sheet-cond-value {
+  flex: 1;
 }
 .wiki .sheet-border-pop {
   position: absolute;

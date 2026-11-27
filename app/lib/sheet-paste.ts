@@ -71,14 +71,12 @@ function readCell(td: HTMLElement, basePt: number): PastedCell {
     cell.v = markR1C1(formula);
   }
 
-  const bg = toHex(pick("background-color") ?? pick("background"));
-  if (bg && bg !== "#ffffff") {
+  const bg = themeBg(toHex(pick("background-color") ?? pick("background")));
+  if (bg) {
     cell.bg = bg;
   }
-  const color = toHex(pick("color"));
-  // Black text is Sheets' default; keep it only on a coloured background where
-  // the wiki's white text would lose contrast.
-  if (color && (color !== "#000000" || cell.bg)) {
+  const color = themeText(toHex(pick("color")));
+  if (color) {
     cell.color = color;
   }
   const weight = pick("font-weight");
@@ -128,6 +126,64 @@ function colLetters(index: number): string {
     n = Math.floor(n / 26) - 1;
   } while (n >= 0);
   return name;
+}
+
+/* ------------------------------------------------------------------ */
+/* Light-theme colours → the wiki's dark theme                         */
+/* ------------------------------------------------------------------ */
+
+/** Sheets colours are picked for a white page. Near-white fills (the page,
+ *  table banding) are dropped; lighter fills become a dark tint of the same
+ *  hue; already-dark fills (e.g. a navy header) are kept. */
+function themeBg(hex: string | undefined): string | undefined {
+  if (!hex) {
+    return undefined;
+  }
+  const [h, s, l] = toHsl(hex);
+  if (l >= 0.92) {
+    return undefined;
+  }
+  if (l > 0.35) {
+    return fromHsl(h, Math.min(s, 0.45), 0.2);
+  }
+  return hex;
+}
+
+/** Grey/black/white text becomes the wiki's default text colour; coloured
+ *  text keeps its hue but is lifted so it reads on a dark background. */
+function themeText(hex: string | undefined): string | undefined {
+  if (!hex) {
+    return undefined;
+  }
+  const [h, s, l] = toHsl(hex);
+  if (s < 0.15) {
+    return undefined;
+  }
+  return fromHsl(h, Math.min(s, 0.85), Math.max(l, 0.72));
+}
+
+function toHsl(hex: string): [number, number, number] {
+  const n = parseInt(hex.slice(1), 16);
+  const r = ((n >> 16) & 255) / 255;
+  const g = ((n >> 8) & 255) / 255;
+  const b = (n & 255) / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  const d = max - min;
+  if (d === 0) {
+    return [0, 0, l];
+  }
+  const s = d / (1 - Math.abs(2 * l - 1));
+  const h = max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [h * 60, s, l];
+}
+
+function fromHsl(h: number, s: number, l: number): string {
+  const k = (n: number) => (n + h / 30) % 12;
+  const a = s * Math.min(l, 1 - l);
+  const f = (n: number) => l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
+  return `#${[f(0), f(8), f(4)].map((x) => Math.round(x * 255).toString(16).padStart(2, "0")).join("")}`;
 }
 
 function parseStyle(style: string): Record<string, string> {

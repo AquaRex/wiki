@@ -8,19 +8,21 @@ import {
   ArrowUp01,
   ArrowUpAZ,
   Ban,
+  Baseline,
   Bold,
   ClipboardPaste,
   Copy,
   Grid2x2,
+  Highlighter,
   Italic,
-  Maximize2,
-  Minimize2,
+  PaintBucket,
   PanelBottom,
   PanelLeft,
   PanelRight,
   PanelTop,
   Plus,
   Redo2,
+  Rows3,
   Square,
   Table,
   Undo2,
@@ -45,14 +47,18 @@ import { Input } from "~/components/ui/input";
 import {
   cellRef,
   colName,
+  condMatches,
   defaultSheet,
   SHEET_DEFAULT_COL_WIDTH,
   SHEET_DEFAULT_ROW_HEIGHT,
   SHEET_GROW_BUFFER,
   SHEET_MIN_VIEW_COLS,
   SHEET_MIN_VIEW_ROWS,
+  type SheetBanding,
   type SheetCell,
   type SheetCellType,
+  type SheetCondOp,
+  type SheetCondRule,
   type SheetData,
 } from "~/lib/shared";
 
@@ -193,7 +199,17 @@ class SheetBoundary extends React.Component<{ children: React.ReactNode }, { fai
   }
 }
 
-export function Sheet(props: { pagePath: string; sheetKey: string }) {
+interface SheetLayout {
+  /** Break out of the text column to fill the content area (the default). */
+  full: boolean;
+  /** Fixed width in px; null = the text column's width (when not full). */
+  width: number | null;
+  /** Fixed grid height in px; null = the default capped height. */
+  height: number | null;
+  align?: "left" | "center" | "right";
+}
+
+export function Sheet(props: { pagePath: string; sheetKey: string } & SheetLayout) {
   return (
     <SheetBoundary>
       <SheetGrid {...props} />
@@ -208,14 +224,12 @@ type MenuState = {
   scope: "cells" | "columns" | "rows";
 } | null;
 
-function SheetGrid({ pagePath, sheetKey }: { pagePath: string; sheetKey: string }) {
+function SheetGrid(props: { pagePath: string; sheetKey: string } & SheetLayout) {
+  const { pagePath, sheetKey } = props;
   const { editUnlocked } = useAuth();
   const [sheet, setSheet] = useState<SheetData | null>(null);
-  const [fullscreen, setFullscreen] = useState(false);
   /** A viewer's own zoom; editors save theirs to the sheet instead. */
   const [viewerZoom, setViewerZoom] = useState<number | null>(null);
-  /** True while Esc belongs to an open menu / dropdown / cell edit, not fullscreen. */
-  const escTaken = useRef(false);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
 
   const [sel, setSel] = useState<Rect | null>(null);
@@ -262,6 +276,7 @@ function SheetGrid({ pagePath, sheetKey }: { pagePath: string; sheetKey: string 
   const [aggFn, setAggFn] = useState<"SUM" | "AVERAGE" | "COUNT" | "MIN" | "MAX">("SUM");
   const [aggOpen, setAggOpen] = useState(false);
   const [borderOpen, setBorderOpen] = useState(false);
+  const [colorPop, setColorPop] = useState<"color" | "bg" | "band" | "cond" | null>(null);
   // Measured width of the scroll viewport, so the default grid fills it exactly.
   const [viewW, setViewW] = useState(0);
 
@@ -292,24 +307,6 @@ function SheetGrid({ pagePath, sheetKey }: { pagePath: string; sheetKey: string 
       cancelled = true;
     };
   }, [pagePath, sheetKey]);
-
-  useEffect(() => {
-    if (!fullscreen) {
-      return;
-    }
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.defaultPrevented && !escTaken.current) {
-        setFullscreen(false);
-      }
-    };
-    const overflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    window.addEventListener("keydown", onKey);
-    return () => {
-      document.body.style.overflow = overflow;
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [fullscreen]);
 
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const undoStack = useRef<SheetData[]>([]);
@@ -403,19 +400,20 @@ function SheetGrid({ pagePath, sheetKey }: { pagePath: string; sheetKey: string 
     return () => ro.disconnect();
   }, [status]);
 
-  // Close the border menu on any outside click.
+  // Close the toolbar popovers (borders / colours) on any outside click.
   useEffect(() => {
-    if (!borderOpen) {
+    if (!borderOpen && !colorPop) {
       return;
     }
     const close = (e: MouseEvent) => {
       if (!(e.target as HTMLElement).closest(".sheet-border")) {
         setBorderOpen(false);
+        setColorPop(null);
       }
     };
     window.addEventListener("click", close);
     return () => window.removeEventListener("click", close);
-  }, [borderOpen]);
+  }, [borderOpen, colorPop]);
 
   if (status === "loading") {
     return <div className="sheet-empty">Loading sheet…</div>;
@@ -1086,6 +1084,25 @@ function SheetGrid({ pagePath, sheetKey }: { pagePath: string; sheetKey: string 
   // safe internally). A cell whose text starts with "=" shows its result.
   const engine = makeFormulaEngine((c, r) => sheet.cells[cellRef(c, r)]?.v ?? "");
 
+  // Conditional rules (first match wins) and alternating row fills. Precedence
+  // when styling a cell: conditional > the cell's own style > banding.
+  const condRules = (sheet.cond ?? []).flatMap((rule) => {
+    const rect = parseRange(rule.range);
+    return rect ? [{ rule, rect }] : [];
+  });
+  const condFor = (c: number, r: number) =>
+    condRules.find(({ rule, rect }) => rectHas(rect, c, r) && condMatches(rule, engine.get(c, r)))?.rule;
+  const bandFor = (c: number, r: number): string | undefined => {
+    const b = sheet.banding;
+    if (!b || c > usedMaxCol || r > usedMaxRow) {
+      return undefined;
+    }
+    if (r === 0 && b.header) {
+      return b.header;
+    }
+    return (b.header ? r - 1 : r) % 2 === 0 ? b.a : b.b;
+  };
+
   // While editing a formula, parse its cell references so we can outline them in
   // the grid (dotted, one colour each) and colour the matching text.
   const activeFormula = editing && editText.startsWith("=") ? analyzeFormula(editText) : null;
@@ -1195,7 +1212,19 @@ function SheetGrid({ pagePath, sheetKey }: { pagePath: string; sheetKey: string 
 
   const active = activeCell();
 
-  escTaken.current = !!menu || !!editing;
+  /** The selection as an A1 range ("D:D" for whole columns) for new rules. */
+  const selRange = (): string => {
+    if (!sel) {
+      return "A1";
+    }
+    if (selScope() === "columns") {
+      return `${colName(sel.c1)}:${colName(sel.c2)}`;
+    }
+    const a = cellRef(sel.c1, sel.r1);
+    const b = cellRef(sel.c2, sel.r2);
+    return a === b ? a : `${a}:${b}`;
+  };
+
   const zoom = viewerZoom ?? sheet.zoom ?? 1;
   const setZoom = (z: number) => {
     const next = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round(z * 10) / 10));
@@ -1216,18 +1245,21 @@ function SheetGrid({ pagePath, sheetKey }: { pagePath: string; sheetKey: string 
       <button className="sheet-fmt-btn" title="Zoom in" disabled={zoom >= ZOOM_MAX} onClick={() => setZoom(zoom + 0.1)}>
         <ZoomIn />
       </button>
-      <button
-        className="sheet-fmt-btn"
-        title={fullscreen ? "Exit fullscreen (Esc)" : "Fullscreen"}
-        onClick={() => setFullscreen((f) => !f)}
-      >
-        {fullscreen ? <Minimize2 /> : <Maximize2 />}
-      </button>
     </>
   );
 
   return (
-    <div className={`sheet${fullscreen ? " fullscreen" : ""}`} onContextMenu={(e) => e.preventDefault()}>
+    <div
+      className={[
+        "sheet",
+        props.full ? "full" : "",
+        !props.full && props.width != null && props.align && props.align !== "left" ? `h-${props.align}` : "",
+      ]
+        .filter(Boolean)
+        .join(" ")}
+      style={!props.full && props.width != null ? { width: props.width, maxWidth: "100%" } : undefined}
+      onContextMenu={(e) => e.preventDefault()}
+    >
       {!editUnlocked && (
         <div className="sheet-formatbar">
           <span className="sheet-fmt-grow" />
@@ -1300,6 +1332,66 @@ function SheetGrid({ pagePath, sheetKey }: { pagePath: string; sheetKey: string 
             <AlignRight />
           </button>
           <span className="sheet-fmt-sep" />
+          {(["color", "bg"] as const).map((kind) => (
+            <span key={kind} className="sheet-border">
+              <button
+                className={`sheet-fmt-btn${colorPop === kind ? " on" : ""}`}
+                title={kind === "color" ? "Text colour" : "Fill colour"}
+                disabled={!sel}
+                onClick={() => setColorPop((p) => (p === kind ? null : kind))}
+              >
+                <span className="sheet-color-btn">
+                  {kind === "color" ? <Baseline /> : <PaintBucket />}
+                  <span
+                    className="sheet-color-bar"
+                    style={{ background: colorToCss(active?.[kind]) }}
+                  />
+                </span>
+              </button>
+              {colorPop === kind && (
+                <span className="sheet-border-pop sheet-bar-colorpop">
+                  <ColorSwatchPanel
+                    onPick={(v) => {
+                      applyToSelection(kind === "color" ? { color: v } : { bg: v });
+                      setColorPop(null);
+                    }}
+                  />
+                </span>
+              )}
+            </span>
+          ))}
+          <span className="sheet-border">
+            <button
+              className={`sheet-fmt-btn${colorPop === "band" ? " on" : ""}`}
+              title="Alternating colours"
+              onClick={() => setColorPop((p) => (p === "band" ? null : "band"))}
+            >
+              <Rows3 />
+            </button>
+            {colorPop === "band" && (
+              <span className="sheet-border-pop sheet-bar-colorpop">
+                <BandingPanel value={sheet.banding} onChange={(banding) => scheduleSave({ ...sheet, banding })} />
+              </span>
+            )}
+          </span>
+          <span className="sheet-border">
+            <button
+              className={`sheet-fmt-btn${colorPop === "cond" ? " on" : ""}`}
+              title="Conditional formatting"
+              onClick={() => setColorPop((p) => (p === "cond" ? null : "cond"))}
+            >
+              <Highlighter />
+            </button>
+            {colorPop === "cond" && (
+              <span className="sheet-border-pop sheet-cond-pop">
+                <CondPanel
+                  rules={sheet.cond ?? []}
+                  newRange={selRange()}
+                  onChange={(cond) => scheduleSave({ ...sheet, cond })}
+                />
+              </span>
+            )}
+          </span>
           <span className="sheet-border">
             <button
               className={`sheet-fmt-btn${borderOpen ? " on" : ""}`}
@@ -1380,6 +1472,7 @@ function SheetGrid({ pagePath, sheetKey }: { pagePath: string; sheetKey: string 
       <div
         ref={scrollRef}
         className="sheet-scroll"
+        style={props.height != null ? { height: props.height, maxHeight: "none" } : undefined}
         tabIndex={0}
         onKeyDown={onGridKeyDown}
         onCopy={(e) => {
@@ -1573,6 +1666,7 @@ function SheetGrid({ pagePath, sheetKey }: { pagePath: string; sheetKey: string 
               {Array.from({ length: cols }, (_, c) => {
                 const ref = cellRef(c, r);
                 const cell = sheet.cells[ref];
+                const cond = condFor(c, r);
                 const selected = rectHas(sel, c, r);
                 const isEditing = editing?.c === c && editing?.r === r;
                 const type = typeOf(c, r);
@@ -1587,9 +1681,9 @@ function SheetGrid({ pagePath, sheetKey }: { pagePath: string; sheetKey: string 
                     }`}
                     style={{
                       width: widthOf(c),
-                      color: colorToCss(cell?.color),
-                      background: colorToCss(cell?.bg),
-                      fontWeight: cell?.bold ? 700 : undefined,
+                      color: colorToCss(cond?.color || cell?.color),
+                      background: colorToCss(cond?.bg || cell?.bg || bandFor(c, r)),
+                      fontWeight: cond?.bold || cell?.bold ? 700 : undefined,
                       fontStyle: cell?.italic ? "italic" : undefined,
                       fontSize: cell?.size ? `${cell.size}px` : undefined,
                       borderTop: cell?.bt ? "2px solid var(--text-dim)" : undefined,
@@ -2141,79 +2235,231 @@ function ColorMenuItem({
   onToggle: () => void;
   onPick: (value: string) => void;
 }) {
-  const [presets, setPresets] = useState<string[]>(() => loadPresets());
-  const [custom, setCustom] = useState("#e5a64b");
-
   return (
     <div className="sheet-menu-item has-sub" onClick={onToggle}>
       {label} ▸
       {open && (
         <div className="sheet-submenu sheet-color-pop" onClick={(e) => e.stopPropagation()}>
-          <div className="sheet-swatch-group-label">Colours</div>
-          <div className="sheet-swatches">
-            {TONE_SWATCHES.map((t) => (
-              <button
-                key={t.name || "default"}
-                className="sheet-swatch"
-                title={t.label}
-                style={{ background: t.css, border: t.name === "" ? "1px dashed var(--border-strong)" : undefined }}
-                onClick={() => onPick(t.name)}
-              />
-            ))}
-            {COLOR_SWATCHES.map((s) => (
-              <button
-                key={s.hex}
-                className="sheet-swatch"
-                title={`${s.label} (${s.hex})`}
-                style={{ background: s.hex }}
-                onClick={() => onPick(s.hex)}
-              />
-            ))}
-          </div>
-          <div className="sheet-swatch-group-label">Backgrounds</div>
-          <div className="sheet-swatches">
-            {BG_SWATCHES.map((s) => (
-              <button
-                key={s.hex}
-                className="sheet-swatch"
-                title={`${s.label} (${s.hex})`}
-                style={{ background: s.hex }}
-                onClick={() => onPick(s.hex)}
-              />
-            ))}
-          </div>
-          {presets.length > 0 && (
-            <>
-              <div className="sheet-swatch-group-label">Presets</div>
-              <div className="sheet-swatches">
-                {presets.map((hex) => (
-                  <button
-                    key={hex}
-                    className="sheet-swatch"
-                    title={hex}
-                    style={{ background: hex }}
-                    onClick={() => onPick(hex)}
-                  />
-                ))}
-              </div>
-            </>
-          )}
-          <div className="sheet-custom-color">
-            <input type="color" value={custom} onChange={(e) => setCustom(e.target.value)} />
-            <button
-              className="sheet-menu-item"
-              onClick={() => {
-                savePreset(custom);
-                setPresets(loadPresets());
-                onPick(custom);
-              }}
-            >
-              Use {custom}
-            </button>
-          </div>
+          <ColorSwatchPanel onPick={onPick} />
         </div>
       )}
     </div>
+  );
+}
+
+/** Swatch grid (tones, accents, dark backgrounds, presets) + custom colour picker. */
+function ColorSwatchPanel({ onPick }: { onPick: (value: string) => void }) {
+  const [presets, setPresets] = useState<string[]>(() => loadPresets());
+  const [custom, setCustom] = useState("#e5a64b");
+
+  return (
+    <>
+      <div className="sheet-swatch-group-label">Colours</div>
+      <div className="sheet-swatches">
+        {TONE_SWATCHES.map((t) => (
+          <button
+            key={t.name || "default"}
+            className="sheet-swatch"
+            title={t.label}
+            style={{ background: t.css, border: t.name === "" ? "1px dashed var(--border-strong)" : undefined }}
+            onClick={() => onPick(t.name)}
+          />
+        ))}
+        {COLOR_SWATCHES.map((s) => (
+          <button
+            key={s.hex}
+            className="sheet-swatch"
+            title={`${s.label} (${s.hex})`}
+            style={{ background: s.hex }}
+            onClick={() => onPick(s.hex)}
+          />
+        ))}
+      </div>
+      <div className="sheet-swatch-group-label">Backgrounds</div>
+      <div className="sheet-swatches">
+        {BG_SWATCHES.map((s) => (
+          <button
+            key={s.hex}
+            className="sheet-swatch"
+            title={`${s.label} (${s.hex})`}
+            style={{ background: s.hex }}
+            onClick={() => onPick(s.hex)}
+          />
+        ))}
+      </div>
+      {presets.length > 0 && (
+        <>
+          <div className="sheet-swatch-group-label">Presets</div>
+          <div className="sheet-swatches">
+            {presets.map((hex) => (
+              <button
+                key={hex}
+                className="sheet-swatch"
+                title={hex}
+                style={{ background: hex }}
+                onClick={() => onPick(hex)}
+              />
+            ))}
+          </div>
+        </>
+      )}
+      <div className="sheet-custom-color">
+        <input type="color" value={custom} onChange={(e) => setCustom(e.target.value)} />
+        <button
+          className="sheet-menu-item"
+          onClick={() => {
+            savePreset(custom);
+            setPresets(loadPresets());
+            onPick(custom);
+          }}
+        >
+          Use {custom}
+        </button>
+      </div>
+    </>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Alternating colours + conditional formatting panels                 */
+/* ------------------------------------------------------------------ */
+
+const BANDING_PRESETS: { label: string; value: SheetBanding }[] = [
+  { label: "Slate", value: { header: "#2a3240", b: "#1b212b" } },
+  { label: "Amber", value: { header: "#3a2a12", b: "#1f1c17" } },
+  { label: "Blue", value: { header: "#222a44", b: "#1a1f2c" } },
+  { label: "Green", value: { header: "#1d3326", b: "#18211d" } },
+  { label: "Red", value: { header: "#3d1f1f", b: "#211819" } },
+];
+
+/** A colour swatch button that opens the shared swatch panel underneath. */
+function SwatchPicker({ label, value, onPick }: { label: string; value?: string; onPick: (v: string) => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="sheet-swatch-picker">
+      <button className="sheet-swatch-pick" title={label} onClick={() => setOpen((o) => !o)}>
+        <span
+          className="sheet-swatch"
+          style={{ background: colorToCss(value), border: value ? undefined : "1px dashed var(--border-strong)" }}
+        />
+        {label}
+      </button>
+      {open && (
+        <div className="sheet-swatch-picker-pop">
+          <ColorSwatchPanel
+            onPick={(v) => {
+              onPick(v);
+              setOpen(false);
+            }}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function BandingPanel({ value, onChange }: { value?: SheetBanding; onChange: (v: SheetBanding | undefined) => void }) {
+  const set = (patch: Partial<SheetBanding>) => onChange({ ...value, ...patch });
+  return (
+    <>
+      <div className="sheet-swatch-group-label">Alternating colours</div>
+      <div className="sheet-band-presets">
+        <button className="sheet-band-preset off" title="Off" onClick={() => onChange(undefined)}>
+          <Ban />
+        </button>
+        {BANDING_PRESETS.map((p) => (
+          <button key={p.label} className="sheet-band-preset" title={p.label} onClick={() => onChange(p.value)}>
+            <span style={{ background: p.value.header }} />
+            <span style={{ background: p.value.a ?? "var(--surface)" }} />
+            <span style={{ background: p.value.b }} />
+            <span style={{ background: p.value.a ?? "var(--surface)" }} />
+          </button>
+        ))}
+      </div>
+      <SwatchPicker label="Header row" value={value?.header} onPick={(v) => set({ header: v || undefined })} />
+      <SwatchPicker label="Row colour 1" value={value?.a} onPick={(v) => set({ a: v || undefined })} />
+      <SwatchPicker label="Row colour 2" value={value?.b} onPick={(v) => set({ b: v || undefined })} />
+    </>
+  );
+}
+
+const COND_OPS: { op: SheetCondOp; label: string }[] = [
+  { op: "eq", label: "is" },
+  { op: "neq", label: "is not" },
+  { op: "contains", label: "contains" },
+  { op: "notcontains", label: "does not contain" },
+  { op: "gt", label: "greater than" },
+  { op: "lt", label: "less than" },
+  { op: "empty", label: "is empty" },
+  { op: "notempty", label: "is not empty" },
+];
+
+function CondPanel({
+  rules,
+  newRange,
+  onChange,
+}: {
+  rules: SheetCondRule[];
+  newRange: string;
+  onChange: (rules: SheetCondRule[]) => void;
+}) {
+  const setAt = (i: number, patch: Partial<SheetCondRule>) =>
+    onChange(rules.map((rule, j) => (j === i ? { ...rule, ...patch } : rule)));
+  return (
+    <>
+      <div className="sheet-swatch-group-label">Conditional formatting (first matching rule wins)</div>
+      {rules.map((rule, i) => (
+        <div key={i} className="sheet-cond-rule">
+          <div className="sheet-cond-line">
+            <input
+              className="sheet-cond-input sheet-cond-range"
+              value={rule.range}
+              title="Range, e.g. D2:D200 or D:D"
+              onChange={(e) => setAt(i, { range: e.target.value.toUpperCase() })}
+            />
+            <select
+              className="sheet-cond-input"
+              value={rule.op}
+              onChange={(e) => setAt(i, { op: e.target.value as SheetCondOp })}
+            >
+              {COND_OPS.map((o) => (
+                <option key={o.op} value={o.op}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+            {rule.op !== "empty" && rule.op !== "notempty" && (
+              <input
+                className="sheet-cond-input sheet-cond-value"
+                value={rule.value}
+                placeholder="value"
+                onChange={(e) => setAt(i, { value: e.target.value })}
+              />
+            )}
+            <button className="sheet-list-remove" title="Remove rule" onClick={() => onChange(rules.filter((_, j) => j !== i))}>
+              <X />
+            </button>
+          </div>
+          <div className="sheet-cond-line">
+            <SwatchPicker label="Text" value={rule.color} onPick={(v) => setAt(i, { color: v || undefined })} />
+            <SwatchPicker label="Fill" value={rule.bg} onPick={(v) => setAt(i, { bg: v || undefined })} />
+            <button
+              className={`sheet-fmt-btn${rule.bold ? " on" : ""}`}
+              title="Bold"
+              onClick={() => setAt(i, { bold: !rule.bold || undefined })}
+            >
+              <Bold />
+            </button>
+          </div>
+        </div>
+      ))}
+      <button
+        className="sheet-list-add"
+        onClick={() => onChange([...rules, { range: newRange, op: "eq", value: "", color: "#e5a64b", bg: "#2a2113" }])}
+      >
+        <Plus /> Add rule for {newRange}
+      </button>
+    </>
   );
 }
 
@@ -2457,6 +2703,23 @@ function fromTSV(text: string): string[][] {
 }
 
 /** Parses an A1-style ref back to 0-based { c, r }. */
+/** "D2:F9", "C5" or whole columns "D:F" -> Rect; null if malformed. */
+function parseRange(range: string): Rect | null {
+  const parts = range.trim().toUpperCase().split(":");
+  const ends = parts.map((part) => /^([A-Z]+)(\d*)$/.exec(part));
+  if (parts.length > 2 || ends.some((m) => !m)) {
+    return null;
+  }
+  const [a, b = a] = ends as RegExpExecArray[];
+  const col = (letters: string) => parseRef(`${letters}1`).c;
+  return {
+    c1: col(a[1]),
+    r1: a[2] ? parseInt(a[2], 10) - 1 : 0,
+    c2: col(b[1]),
+    r2: b[2] ? parseInt(b[2], 10) - 1 : Number.MAX_SAFE_INTEGER,
+  };
+}
+
 function parseRef(ref: string): { c: number; r: number } {
   const m = /^([A-Z]+)(\d+)$/.exec(ref);
   if (!m) {

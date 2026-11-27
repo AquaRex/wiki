@@ -257,6 +257,55 @@ export interface SheetData {
   minRows?: number;
   /** Display scale of the grid (1 = 100%); set by editors to fit the page. */
   zoom?: number;
+  /** Alternating row colours over the used rows; a cell's own fill wins. */
+  banding?: SheetBanding;
+  /** Conditional formatting rules; the first matching rule styles the cell. */
+  cond?: SheetCondRule[];
+}
+
+/** Row fills: `header` for the first row, then `a` / `b` alternating. */
+export interface SheetBanding {
+  header?: string;
+  a?: string;
+  b?: string;
+}
+
+export type SheetCondOp = "eq" | "neq" | "contains" | "notcontains" | "gt" | "lt" | "empty" | "notempty";
+
+export interface SheetCondRule {
+  /** A1 range, e.g. "D2:D200" or "C5". */
+  range: string;
+  op: SheetCondOp;
+  value: string;
+  color?: string;
+  bg?: string;
+  bold?: boolean;
+}
+
+/** Whether a cell's displayed value satisfies a conditional rule. */
+export function condMatches(rule: SheetCondRule, shown: string): boolean {
+  const v = shown.trim();
+  const target = rule.value.trim();
+  const num = parseFloat(v);
+  const tnum = parseFloat(target);
+  switch (rule.op) {
+    case "eq":
+      return v.toLowerCase() === target.toLowerCase();
+    case "neq":
+      return v.toLowerCase() !== target.toLowerCase();
+    case "contains":
+      return v.toLowerCase().includes(target.toLowerCase());
+    case "notcontains":
+      return !v.toLowerCase().includes(target.toLowerCase());
+    case "gt":
+      return !isNaN(num) && !isNaN(tnum) && num > tnum;
+    case "lt":
+      return !isNaN(num) && !isNaN(tnum) && num < tnum;
+    case "empty":
+      return v === "";
+    case "notempty":
+      return v !== "";
+  }
 }
 
 export const SHEET_MIN_VIEW_COLS = 8;
