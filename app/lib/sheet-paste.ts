@@ -58,7 +58,8 @@ export function parseClipboardHtml(html: string): PastedGrid | null {
 function readCell(td: HTMLElement, basePt: number): PastedCell {
   td.querySelectorAll("br").forEach((br) => br.replaceWith("\n"));
   const style = parseStyle(td.getAttribute("style") ?? "");
-  const runs = readRuns(td, runStyleOf({ t: "" }, style));
+  const bgRaw = themeBg(toHex(style["background-color"] ?? style["background"]));
+  const runs = readRuns(td, runStyleOf({ t: "" }, style, !!bgRaw), !!bgRaw);
   const cell: PastedCell = { v: runs.map((r) => r.t).join("") };
 
   const formula = td.getAttribute("data-sheets-formula");
@@ -67,9 +68,8 @@ function readCell(td: HTMLElement, basePt: number): PastedCell {
     cell.v = markR1C1(formula);
   }
 
-  const bg = themeBg(toHex(style["background-color"] ?? style["background"]));
-  if (bg) {
-    cell.bg = bg;
+  if (bgRaw) {
+    cell.bg = bgRaw;
   }
 
   // Text styling shared by the whole text becomes the cell's own style; when it
@@ -101,7 +101,7 @@ function readCell(td: HTMLElement, basePt: number): PastedCell {
 }
 
 /** Walks a cell's nodes into styled text runs, merging neighbours that match. */
-function readRuns(node: Node, inherited: SheetRun): SheetRun[] {
+function readRuns(node: Node, inherited: SheetRun, onFill: boolean): SheetRun[] {
   const runs: SheetRun[] = [];
   const push = (run: SheetRun) => {
     const last = runs[runs.length - 1];
@@ -116,21 +116,24 @@ function readRuns(node: Node, inherited: SheetRun): SheetRun[] {
       push({ ...inherited, t: (child.textContent ?? "").replace(/\u00a0/g, " ") });
     } else if (child instanceof HTMLElement) {
       const tag = child.tagName.toLowerCase();
+      // Old-style <font color="…"> (Excel's HTML uses it for rich text).
+      const fontColor = tag === "font" ? child.getAttribute("color") : null;
       const base: SheetRun = {
         ...inherited,
         bold: inherited.bold || tag === "b" || tag === "strong" || undefined,
         italic: inherited.italic || tag === "i" || tag === "em" || undefined,
         underline: inherited.underline || tag === "u" || undefined,
         strike: inherited.strike || tag === "s" || tag === "strike" || tag === "del" || undefined,
+        color: fontColor ? themeText(toHex(fontColor), onFill) : inherited.color,
       };
-      readRuns(child, runStyleOf(base, parseStyle(child.getAttribute("style") ?? ""))).forEach(push);
+      readRuns(child, runStyleOf(base, parseStyle(child.getAttribute("style") ?? ""), onFill), onFill).forEach(push);
     }
   });
   return runs;
 }
 
 /** Applies an element's inline CSS on top of the style it inherits. */
-function runStyleOf(inherited: SheetRun, style: Record<string, string>): SheetRun {
+function runStyleOf(inherited: SheetRun, style: Record<string, string>, onFill: boolean): SheetRun {
   const run: SheetRun = { ...inherited, t: "" };
   const weight = style["font-weight"];
   if (weight) {
@@ -145,7 +148,7 @@ function runStyleOf(inherited: SheetRun, style: Record<string, string>): SheetRu
     run.strike = deco.includes("line-through") || undefined;
   }
   if (style["color"]) {
-    run.color = themeText(toHex(style["color"]));
+    run.color = themeText(toHex(style["color"]), onFill);
   }
   return run;
 }
@@ -189,34 +192,25 @@ function colLetters(index: number): string {
 /* Light-theme colours → the wiki's dark theme                         */
 /* ------------------------------------------------------------------ */
 
-/** Sheets colours are picked for a white page. Near-white fills (the page,
- *  table banding) are dropped; lighter fills become a dark tint of the same
- *  hue; already-dark fills (e.g. a navy header) are kept. */
+/** Fills paste exactly as they are, except white and near-white: that is the
+ *  spreadsheet's own page colour (and table banding), which would be a glaring
+ *  white block on the wiki's dark background. */
 function themeBg(hex: string | undefined): string | undefined {
   if (!hex) {
     return undefined;
   }
-  const [h, s, l] = toHsl(hex);
-  if (l >= 0.92) {
-    return undefined;
-  }
-  if (l > 0.35) {
-    return fromHsl(h, Math.min(s, 0.45), 0.2);
-  }
-  return hex;
+  return toHsl(hex)[2] >= 0.96 ? undefined : hex;
 }
 
-/** Grey/black/white text becomes the wiki's default text colour; coloured
- *  text keeps its hue but is lifted so it reads on a dark background. */
-function themeText(hex: string | undefined): string | undefined {
+/** Text colours paste exactly, except black and dark greys — the spreadsheet's
+ *  default text colour, unreadable on the dark page. On a filled cell even those
+ *  are kept, since the fill decides what reads well. */
+function themeText(hex: string | undefined, onFill: boolean): string | undefined {
   if (!hex) {
     return undefined;
   }
-  const [h, s, l] = toHsl(hex);
-  if (s < 0.15) {
-    return undefined;
-  }
-  return fromHsl(h, Math.min(s, 0.85), Math.max(l, 0.72));
+  const [, s, l] = toHsl(hex);
+  return !onFill && s < 0.15 && l < 0.45 ? undefined : hex;
 }
 
 function toHsl(hex: string): [number, number, number] {
@@ -234,13 +228,6 @@ function toHsl(hex: string): [number, number, number] {
   const s = d / (1 - Math.abs(2 * l - 1));
   const h = max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
   return [h * 60, s, l];
-}
-
-function fromHsl(h: number, s: number, l: number): string {
-  const k = (n: number) => (n + h / 30) % 12;
-  const a = s * Math.min(l, 1 - l);
-  const f = (n: number) => l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
-  return `#${[f(0), f(8), f(4)].map((x) => Math.round(x * 255).toString(16).padStart(2, "0")).join("")}`;
 }
 
 function parseStyle(style: string): Record<string, string> {
@@ -303,6 +290,10 @@ export function guessColumnTypes(grid: string[][]): (ColumnGuess | undefined)[] 
       .slice(fromRow)
       .map((row) => (row[c] ?? "").trim())
       .filter((v) => v !== "");
+    if (values.length > 1 && values.every((v) => /^(true|false)$/i.test(v))) {
+      guesses[c] = { type: "checkbox", fromRow };
+      continue;
+    }
     if (values.length > 0 && values.every((v) => PRICE_RE.test(v))) {
       guesses[c] = { type: "price", fromRow };
       continue;

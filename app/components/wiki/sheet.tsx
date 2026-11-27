@@ -8,6 +8,8 @@ import {
   ArrowUp01,
   ArrowUpAZ,
   Ban,
+  Check,
+  ChevronDown,
   Baseline,
   Bold,
   ClipboardPaste,
@@ -48,6 +50,7 @@ import {
   cellRef,
   colName,
   condMatches,
+  isChecked,
   defaultSheet,
   SHEET_DEFAULT_COL_WIDTH,
   SHEET_DEFAULT_ROW_HEIGHT,
@@ -607,10 +610,30 @@ function SheetGrid(props: { pagePath: string; sheetKey: string } & SheetLayout) 
   /* ---- selection handlers ---- */
 
   const beginEdit = (c: number, r: number, initial?: string) => {
+    // A checkbox has no text to edit — "editing" it (F2, double-click) ticks it.
+    if (typeOf(c, r) === "checkbox") {
+      toggleChecks({ c1: c, r1: r, c2: c, r2: r }, c, r);
+      return;
+    }
     editValue.current = initial ?? sheet.cells[cellRef(c, r)]?.v ?? "";
     setEditText(editValue.current);
     pointStart.current = null;
     setEditing({ c, r });
+  };
+
+  /** Ticks or unticks every checkbox in `rect`, all to the opposite of the
+   *  clicked/active cell (c, r) — like Space over a selection in Sheets. */
+  const toggleChecks = (rect: Rect, c: number, r: number) => {
+    const to = isChecked(sheet.cells[cellRef(c, r)]?.v) ? "FALSE" : "TRUE";
+    const next = cloneSheet();
+    for (let cc = rect.c1; cc <= rect.c2; cc++) {
+      for (let rr = rect.r1; rr <= rect.r2; rr++) {
+        if (typeOf(cc, rr) === "checkbox") {
+          setCell(next, cc, rr, { v: to });
+        }
+      }
+    }
+    commit(next);
   };
 
   const commitEdit = () => {
@@ -684,6 +707,12 @@ function SheetGrid(props: { pagePath: string; sheetKey: string } & SheetLayout) 
   const selectRows = (r1: number, r2: number) => {
     anchor.current = { c: 0, r: r1 };
     setSel({ c1: 0, c2: cols - 1, r1: Math.min(r1, r2), r2: Math.max(r1, r2) });
+  };
+
+  const selectAll = () => {
+    anchor.current = { c: 0, r: 0 };
+    setSel({ c1: 0, r1: 0, c2: cols - 1, r2: rows - 1 });
+    scrollRef.current?.focus({ preventScroll: true });
   };
 
   const selScope = (): "cells" | "columns" | "rows" => {
@@ -1182,7 +1211,15 @@ function SheetGrid(props: { pagePath: string; sheetKey: string } & SheetLayout) 
   };
 
   const onGridKeyDown = (e: React.KeyboardEvent) => {
-    if (!editUnlocked || editing || !sel) {
+    if (editing) {
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
+      e.preventDefault();
+      selectAll();
+      return;
+    }
+    if (!editUnlocked || !sel) {
       return;
     }
     const active = { c: sel.c1, r: sel.r1 };
@@ -1242,6 +1279,13 @@ function SheetGrid(props: { pagePath: string; sheetKey: string } & SheetLayout) 
     }
     // A printable character starts editing, replacing the cell (Excel behaviour).
     if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (typeOf(active.c, active.r) === "checkbox") {
+        if (e.key === " ") {
+          e.preventDefault();
+          toggleChecks(sel, active.c, active.r);
+        }
+        return;
+      }
       if (typeOf(active.c, active.r) !== "list") {
         e.preventDefault();
         beginEdit(active.c, active.r, e.key);
@@ -1565,7 +1609,12 @@ function SheetGrid(props: { pagePath: string; sheetKey: string } & SheetLayout) 
         <div className="sheet-grid" style={{ width: totalWidth, zoom }}>
           {/* Header row: corner + column letters */}
           <div className="sheet-row sheet-head-row">
-            <div className="sheet-corner" style={{ width: ROW_HEADER_W, zIndex: 20 }} />
+            <div
+              className="sheet-corner"
+              title="Select all"
+              style={{ width: ROW_HEADER_W, zIndex: 20, cursor: "pointer" }}
+              onClick={selectAll}
+            />
             {Array.from({ length: cols }, (_, c) => (
               <div
                 key={c}
@@ -1840,12 +1889,14 @@ function SheetGrid(props: { pagePath: string; sheetKey: string } & SheetLayout) 
                         }
                         return;
                       }
-                      if (editUnlocked && clickToEdit.current && !isEditing) {
+                      // A checkbox ticks only from its box (or Space / F2), not
+                      // from a click elsewhere in the cell.
+                      if (editUnlocked && clickToEdit.current && !isEditing && type !== "checkbox") {
                         beginEdit(c, r);
                       }
                     }}
                     onDoubleClick={() => {
-                      if (editUnlocked) {
+                      if (editUnlocked && type !== "checkbox") {
                         beginEdit(c, r);
                       }
                     }}
@@ -1992,7 +2043,22 @@ function SheetGrid(props: { pagePath: string; sheetKey: string } & SheetLayout) 
                           cell?.align === "center" ? "center" : cell?.align === "right" ? "flex-end" : undefined;
                         return (
                           <span className={`sheet-value${isErr ? " err" : ""}`} style={{ justifyContent: justify }}>
-                            {cell?.runs && !raw.startsWith("=") && type === "normal" ? (
+                            {type === "checkbox" ? (
+                              <span
+                                className={`sheet-check${isChecked(cell?.v) ? " on" : ""}${editUnlocked ? " live" : ""}`}
+                                role="checkbox"
+                                aria-checked={isChecked(cell?.v)}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (editUnlocked) {
+                                    toggleChecks({ c1: c, r1: r, c2: c, r2: r }, c, r);
+                                  }
+                                }}
+                                onDoubleClick={(e) => e.stopPropagation()}
+                              >
+                                <Check />
+                              </span>
+                            ) : cell?.runs && !raw.startsWith("=") && type === "normal" ? (
                               <span className="sheet-runs">
                                 {cell.runs.map((run, i) => (
                                   <span
@@ -2012,13 +2078,13 @@ function SheetGrid(props: { pagePath: string; sheetKey: string } & SheetLayout) 
                               </span>
                             ) : type === "list" && shown ? (
                               <span className="sheet-chip">
-                                {shown}
-                                <span className="sheet-list-caret">▾</span>
+                                <span className="sheet-chip-text">{shown}</span>
+                                <ChevronDown className="sheet-chip-caret" />
                               </span>
                             ) : (
                               displayValue(shown, type)
                             )}
-                            {type === "list" && !shown && <span className="sheet-list-caret">▾</span>}
+                            {type === "list" && !shown && <ChevronDown className="sheet-list-caret" />}
                           </span>
                         );
                       })()
@@ -2229,6 +2295,9 @@ function SheetMenu({
             </button>
             <button className="sheet-menu-item" onClick={() => (onType("price"), onClose())}>
               Price ($)
+            </button>
+            <button className="sheet-menu-item" onClick={() => (onType("checkbox"), onClose())}>
+              Checkbox
             </button>
             <button className="sheet-menu-item" onClick={() => (onListEditor(), onClose())}>
               List…
@@ -2612,14 +2681,19 @@ function ListDropdown({
         style={pos ? { left: pos.left, top: pos.top, minWidth: pos.width } : { visibility: "hidden" }}
         onMouseDown={(e) => e.stopPropagation()}
       >
-        <button className={`sheet-listopt${value === "" ? " on" : ""}`} onMouseDown={() => onPick("")}>
-          <span className="sheet-listopt-empty">— empty —</span>
-        </button>
         {options.map((opt) => (
           <button key={opt} className={`sheet-listopt${value === opt ? " on" : ""}`} onMouseDown={() => onPick(opt)}>
-            {opt}
+            <span className="sheet-chip">
+              <span className="sheet-chip-text">{opt}</span>
+            </span>
+            {value === opt && <Check className="sheet-listopt-tick" />}
           </button>
         ))}
+        {value !== "" && (
+          <button className="sheet-listopt sheet-listopt-clear" onMouseDown={() => onPick("")}>
+            Clear
+          </button>
+        )}
         {options.length === 0 && <div className="sheet-listopt-none">No options — set them via Type ▸ List…</div>}
       </div>
     </>

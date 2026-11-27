@@ -210,7 +210,12 @@ export function defaultBoard(): BoardData {
 /* ------------------------------------------------------------------ */
 
 /** How a cell's value is interpreted / displayed. */
-export type SheetCellType = "normal" | "price" | "list";
+export type SheetCellType = "normal" | "price" | "list" | "checkbox";
+
+/** A checkbox cell is ticked when its value is TRUE (as Sheets copies it). */
+export function isChecked(v: string | undefined): boolean {
+  return (v ?? "").trim().toUpperCase() === "TRUE";
+}
 
 /** One populated cell. Empty cells are absent from the sparse map entirely. */
 export interface SheetCell {
@@ -829,14 +834,16 @@ function collectSnippets(text: string, query: string, max: number): { snippets: 
   return { snippets, matches };
 }
 
-export function searchInPages(pages: WikiPage[], query: string): SearchResult[] {
+/** `extraText` adds searchable text per page (lowercased path), e.g. sheet contents. */
+export function searchInPages(pages: WikiPage[], query: string, extraText?: Map<string, string>): SearchResult[] {
   const needle = query.trim();
   if (needle.length < 2) {
     return [];
   }
   const results: SearchResult[] = [];
   for (const page of pages) {
-    const body = plainText([page.lede, ...page.blocks.map((b) => b.text)].join("\n"));
+    const extra = extraText?.get(page.path.toLowerCase());
+    const body = plainText([page.lede, ...page.blocks.map((b) => b.text)].join("\n")) + (extra ? `\n${extra}` : "");
     const { snippets, matches } = collectSnippets(body, needle, 3);
     const titleHit =
       page.title.toLowerCase().includes(needle.toLowerCase()) ||

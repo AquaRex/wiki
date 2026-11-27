@@ -242,6 +242,7 @@ class SupabaseStore implements WikiStore {
   private pagesCache: Map<string, WikiPage> | null = null;
   private loading: Promise<Map<string, WikiPage>> | null = null;
   private globalDefs: Promise<Record<string, GlobalDefs>> | null = null;
+  private sheetTextCache: Promise<Map<string, string>> | null = null;
 
   /**
    * Pages are cached because search and the variables index need every page,
@@ -659,6 +660,7 @@ class SupabaseStore implements WikiStore {
       { onConflict: "project_slug,rel,sheet_key" }
     );
     fail("Could not save sheet", error);
+    this.sheetTextCache = null;
   }
 
   async setOpenEdit(pagePath: string, open: boolean): Promise<void> {
@@ -717,8 +719,40 @@ class SupabaseStore implements WikiStore {
   }
 
   async search(query: string) {
-    const pages = await this.pages();
-    return searchInPages(Array.from(pages.values()), query);
+    const [pages, sheetText] = await Promise.all([this.pages(), this.sheetText()]);
+    return searchInPages(Array.from(pages.values()), query, sheetText);
+  }
+
+  /**
+   * Every visible sheet flattened to text per page (one line per row), so search
+   * finds what's in :::cells blocks and cells pages. RLS already limits the rows
+   * to what this viewer may see; a locked page is left out because its body is
+   * withheld until the password is entered.
+   */
+  private sheetText(): Promise<Map<string, string>> {
+    if (!this.sheetTextCache) {
+      this.sheetTextCache = (async () => {
+        const [pages, { data, error }] = await Promise.all([
+          this.pages(),
+          supabase.from("sheets").select("project_slug,rel,sheet_key,data"),
+        ]);
+        fail("Could not search sheets", error);
+        const out = new Map<string, string>();
+        for (const row of data ?? []) {
+          const path = `${row.project_slug}/${row.rel}`.toLowerCase();
+          if (row.sheet_key === WORKBOOK_MANIFEST || pages.get(path)?.locked !== false) {
+            continue;
+          }
+          const text = sheetToText(row.data as SheetData);
+          out.set(path, out.has(path) ? `${out.get(path)}\n${text}` : text);
+        }
+        return out;
+      })().catch((e) => {
+        this.sheetTextCache = null;
+        throw e;
+      });
+    }
+    return this.sheetTextCache;
   }
 
   async unlockPage(rawPath: string, password: string): Promise<WikiPage> {
@@ -950,7 +984,26 @@ class SupabaseStore implements WikiStore {
     this.pagesCache = null;
     this.loading = null;
     this.globalDefs = null;
+    this.sheetTextCache = null;
   }
+}
+
+/** A sheet's values as text, one line per row ("a · b · c"); formulas skipped. */
+function sheetToText(sheet: SheetData): string {
+  const rows = new Map<number, { c: number; v: string }[]>();
+  for (const [ref, cell] of Object.entries(sheet?.cells ?? {})) {
+    const m = /^([A-Z]+)(\d+)$/.exec(ref);
+    if (!m || !cell.v || cell.v.startsWith("=")) {
+      continue;
+    }
+    const c = [...m[1]].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0);
+    const r = Number(m[2]);
+    rows.set(r, [...(rows.get(r) ?? []), { c, v: cell.v }]);
+  }
+  return [...rows.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([, cells]) => cells.sort((a, b) => a.c - b.c).map((x) => x.v).join(" · "))
+    .join("\n");
 }
 
 function uploadName(fileName: string, fallbackExt = ".png"): string {
