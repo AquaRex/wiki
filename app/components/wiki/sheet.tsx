@@ -228,8 +228,6 @@ function SheetGrid(props: { pagePath: string; sheetKey: string } & SheetLayout) 
   const { pagePath, sheetKey } = props;
   const { editUnlocked } = useAuth();
   const [sheet, setSheet] = useState<SheetData | null>(null);
-  /** A viewer's own zoom; editors save theirs to the sheet instead. */
-  const [viewerZoom, setViewerZoom] = useState<number | null>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
 
   const [sel, setSel] = useState<Rect | null>(null);
@@ -1225,24 +1223,42 @@ function SheetGrid(props: { pagePath: string; sheetKey: string } & SheetLayout) 
     return a === b ? a : `${a}:${b}`;
   };
 
-  const zoom = viewerZoom ?? sheet.zoom ?? 1;
-  const setZoom = (z: number) => {
-    const next = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round(z * 10) / 10));
-    if (editUnlocked) {
-      scheduleSave({ ...sheet, zoom: next });
-    } else {
-      setViewerZoom(next);
-    }
-  };
+  const zoom = sheet.zoom ?? 1;
+  const zoomPct = Math.round(zoom * 100);
+  const setZoomPct = (pct: number) =>
+    scheduleSave({ ...sheet, zoom: Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round(pct))) / 100 });
   const viewControls = (
     <>
-      <button className="sheet-fmt-btn" title="Zoom out" disabled={zoom <= ZOOM_MIN} onClick={() => setZoom(zoom - 0.1)}>
+      <button className="sheet-fmt-btn" title="Zoom out" disabled={zoomPct <= ZOOM_MIN} onClick={() => setZoomPct(zoomPct - 5)}>
         <ZoomOut />
       </button>
-      <button className="sheet-fmt-btn sheet-zoom-label" title="Reset zoom" onClick={() => setZoom(1)}>
-        {Math.round(zoom * 100)}%
-      </button>
-      <button className="sheet-fmt-btn" title="Zoom in" disabled={zoom >= ZOOM_MAX} onClick={() => setZoom(zoom + 0.1)}>
+      <label className="sheet-zoom-label" title="Zoom — type a percentage">
+        <input
+          key={zoomPct}
+          className="sheet-zoom-input"
+          defaultValue={zoomPct}
+          inputMode="numeric"
+          onFocus={(e) => e.target.select()}
+          onBlur={(e) => {
+            const pct = parseInt(e.target.value, 10);
+            if (isNaN(pct)) {
+              e.target.value = String(zoomPct);
+            } else {
+              setZoomPct(pct);
+            }
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.currentTarget.blur();
+            } else if (e.key === "Escape") {
+              e.currentTarget.value = String(zoomPct);
+              e.currentTarget.blur();
+            }
+          }}
+        />
+        %
+      </label>
+      <button className="sheet-fmt-btn" title="Zoom in" disabled={zoomPct >= ZOOM_MAX} onClick={() => setZoomPct(zoomPct + 5)}>
         <ZoomIn />
       </button>
     </>
@@ -1260,12 +1276,6 @@ function SheetGrid(props: { pagePath: string; sheetKey: string } & SheetLayout) 
       style={!props.full && props.width != null ? { width: props.width, maxWidth: "100%" } : undefined}
       onContextMenu={(e) => e.preventDefault()}
     >
-      {!editUnlocked && (
-        <div className="sheet-formatbar">
-          <span className="sheet-fmt-grow" />
-          {viewControls}
-        </div>
-      )}
       {editUnlocked && (
         <div className="sheet-formatbar">
           <button className="sheet-fmt-btn" title="Undo (Ctrl+Z)" disabled={undoStack.current.length === 0} onClick={undo}>
@@ -2612,8 +2622,9 @@ const CLEAR_CELL: Partial<SheetCell> = {
   br: undefined,
 };
 
-const ZOOM_MIN = 0.5;
-const ZOOM_MAX = 2;
+/** Zoom limits in percent. */
+const ZOOM_MIN = 25;
+const ZOOM_MAX = 300;
 
 const ROW_HEADER_W = 44;
 const HEADER_ROW_H = 30;

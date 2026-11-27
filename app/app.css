@@ -2679,9 +2679,30 @@ button.tag:hover {
   margin-left: auto;
 }
 .wiki .sheet-zoom-label {
-  min-width: 48px;
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  height: 30px;
+  padding: 0 4px;
+  border-radius: 6px;
+  color: var(--icon, #8f97a6);
   font-family: var(--font-mono);
   font-size: 12px;
+  cursor: text;
+}
+.wiki .sheet-zoom-label:hover,
+.wiki .sheet-zoom-label:focus-within {
+  background: var(--surface-2);
+}
+.wiki .sheet-zoom-input {
+  width: 3.2ch;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: right;
+  outline: none;
 }
 .wiki .sheet-empty {
   color: var(--text-faint);
