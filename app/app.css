@@ -3184,6 +3184,41 @@ button.tag:hover {
   color: var(--text-faint);
   font-size: 12px;
 }
+.wiki .sheet-listopt-new {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  padding: 4px 6px;
+  border-top: 1px solid var(--border);
+  color: var(--icon, #8f97a6);
+}
+.wiki .sheet-listopt-new svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+.wiki .sheet-listopt-new input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  outline: none;
+}
+.wiki .sheet-list-preview {
+  display: flex;
+  width: 110px;
+  flex: none;
+}
+.wiki.sheet-list-editor > * + * {
+  margin-top: 0;
+}
+.wiki.sheet-list-editor .sheet-swatch-pick {
+  white-space: nowrap;
+}
 .wiki .sheet-listopt-none {
   padding: 6px 8px;
   color: var(--text-faint);

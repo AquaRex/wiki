@@ -245,6 +245,12 @@ export interface SheetCell {
   br?: boolean;
 }
 
+/** Colours of one dropdown option's chip (tone name or #hex each). */
+export interface SheetOptionStyle {
+  color?: string;
+  bg?: string;
+}
+
 /** One styled stretch of a rich-text cell. */
 export interface SheetRun {
   t: string;
@@ -272,6 +278,8 @@ export interface SheetData {
   colTypes?: Record<number, SheetCellType>;
   /** Allowed options for a "list"-typed column, keyed by 0-based column index. */
   colLists?: Record<number, string[]>;
+  /** Per-option chip colours for a list column: column index -> option -> style. */
+  colListColors?: Record<number, Record<string, SheetOptionStyle>>;
   /** Number of leading columns frozen (kept in view when scrolling). */
   freezeCols?: number;
   /** Number of leading rows frozen (kept in view when scrolling). */

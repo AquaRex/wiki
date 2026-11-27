@@ -63,6 +63,7 @@ import {
   type SheetCondOp,
   type SheetCondRule,
   type SheetData,
+  type SheetOptionStyle,
 } from "~/lib/shared";
 
 /*
@@ -150,6 +151,20 @@ function savePreset(hex: string) {
   } catch {
     /* storage full or blocked — presets are best-effort */
   }
+}
+
+/** True for a #hex colour that reads on the dark chip: not black or a dark
+ *  grey. Saturated colours count even when fairly dark (a deep red stays red). */
+function readsOnDark(css: string | undefined): boolean {
+  const m = /^#([0-9a-f]{6})$/i.exec(css ?? "");
+  if (!m) {
+    return false;
+  }
+  const n = parseInt(m[1], 16);
+  const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+  const sat = (Math.max(r, g, b) - Math.min(r, g, b)) / 255;
+  return lum > 0.3 || (sat > 0.35 && lum > 0.06);
 }
 
 /** True for a #hex colour light enough that white text would not read on it. */
@@ -287,7 +302,10 @@ function SheetGrid(props: { pagePath: string; sheetKey: string } & SheetLayout) 
   const [armedCell, setArmedCell] = useState<{ c: number; r: number } | null>(null);
   const armTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Options being edited in the list-type dialog, or null when it's closed.
-  const [listDialog, setListDialog] = useState<{ c1: number; c2: number; options: string[] } | null>(null);
+  const [listDialog, setListDialog] = useState<{
+    options: string[];
+    colors: Record<string, SheetOptionStyle>;
+  } | null>(null);
   // Live text of the cell being edited — drives formula reference highlighting.
   const [editText, setEditText] = useState("");
   // Which aggregate the format-bar readout shows for a multi-cell selection.
@@ -464,6 +482,7 @@ function SheetGrid(props: { pagePath: string; sheetKey: string } & SheetLayout) 
   const rowHeights = sheet.rowHeights ?? {};
   const colTypes = sheet.colTypes ?? {};
   const colLists = sheet.colLists ?? {};
+  const colListColors = sheet.colListColors ?? {};
   const freezeCols = sheet.freezeCols ?? 0;
   const freezeRows = sheet.freezeRows ?? 0;
 
@@ -543,6 +562,7 @@ function SheetGrid(props: { pagePath: string; sheetKey: string } & SheetLayout) 
     rowHeights: { ...rowHeights },
     colTypes: { ...colTypes },
     colLists: { ...colLists },
+    colListColors: { ...colListColors },
   });
 
   const applyToSelection = (patch: Partial<SheetCell>) => {
@@ -645,6 +665,21 @@ function SheetGrid(props: { pagePath: string; sheetKey: string } & SheetLayout) 
         }
       }
     }
+    commit(next);
+  };
+
+  /** Adds a new option to a list column from its open dropdown and picks it. */
+  const addListOption = (c: number, r: number, text: string) => {
+    const option = text.trim();
+    if (!option) {
+      return;
+    }
+    const next = cloneSheet();
+    const list = next.colLists?.[c] ?? [];
+    if (!list.includes(option)) {
+      next.colLists = { ...next.colLists, [c]: [...list, option] };
+    }
+    setCell(next, c, r, { v: option, runs: undefined });
     commit(next);
   };
 
@@ -847,6 +882,23 @@ function SheetGrid(props: { pagePath: string; sheetKey: string } & SheetLayout) 
         if (guess.type === "list") {
           const existing = next.colLists?.[c] ?? [];
           next.colLists = { ...next.colLists, [c]: [...existing, ...guess.options!.filter((o) => !existing.includes(o))] };
+          // An option whose cells all share one (non-default) text colour gets
+          // that colour as its own, so every chip of it shows it.
+          const styles = { ...next.colListColors?.[c] };
+          for (const option of guess.options!) {
+            const colours = new Set<string | undefined>();
+            for (let dr = guess.fromRow; dr < height; dr++) {
+              const cell = next.cells[cellRef(c, startR + dr)];
+              if (cell?.v === option) {
+                colours.add(cell.color);
+              }
+            }
+            const [only] = [...colours];
+            if (colours.size === 1 && only && only !== "#000000" && !styles[option]) {
+              styles[option] = { color: only };
+            }
+          }
+          next.colListColors = { ...next.colListColors, [c]: styles };
         }
         for (let dr = guess.fromRow; dr < height; dr++) {
           const ref = cellRef(c, startR + dr);
@@ -1013,6 +1065,7 @@ function SheetGrid(props: { pagePath: string; sheetKey: string } & SheetLayout) 
     next.colWidths = remapIndexMap(next.colWidths, newOf);
     next.colTypes = remapIndexMap(next.colTypes, newOf);
     next.colLists = remapIndexMap(next.colLists, newOf);
+    next.colListColors = remapIndexMap(next.colListColors, newOf);
     commit(next);
     setSel({ c1: insertAt, c2: insertAt + count - 1, r1: 0, r2: rows - 1 });
   };
@@ -1063,7 +1116,7 @@ function SheetGrid(props: { pagePath: string; sheetKey: string } & SheetLayout) 
     commit(next);
   };
 
-  const setSelectionType = (type: SheetCellType, list?: string[]) => {
+  const setSelectionType = (type: SheetCellType, list?: string[], colors?: Record<string, SheetOptionStyle>) => {
     if (!sel) {
       return;
     }
@@ -1075,6 +1128,7 @@ function SheetGrid(props: { pagePath: string; sheetKey: string } & SheetLayout) 
     if (type === "list" && list) {
       for (let col = sel.c1; col <= sel.c2; col++) {
         next.colLists = { ...next.colLists, [col]: list };
+        next.colListColors = { ...next.colListColors, [col]: colors ?? {} };
       }
     }
     if (scope === "columns") {
@@ -1990,10 +2044,19 @@ function SheetGrid(props: { pagePath: string; sheetKey: string } & SheetLayout) 
                       <ListDropdown
                         value={cell?.v ?? ""}
                         options={list}
+                        styles={colListColors[c] ?? {}}
                         zoom={zoom}
                         onPick={(v) => {
                           setCellValue(c, r, v);
                           setEditing(null);
+                        }}
+                        onAdd={(text) => {
+                          addListOption(c, r, text);
+                          setEditing(null);
+                        }}
+                        onEditOptions={() => {
+                          setEditing(null);
+                          setListDialog({ options: list, colors: colListColors[c] ?? {} });
                         }}
                         onClose={() => setEditing(null)}
                       />
@@ -2094,13 +2157,13 @@ function SheetGrid(props: { pagePath: string; sheetKey: string } & SheetLayout) 
                               // A solid chip (Sheets style): dark on a light fill, a
                               // lighter slate on a dark one, so it never blends in.
                               // Keeps the cell's text colour only if it reads on it.
-                              <span
-                                className={`sheet-chip${isLightColor(fill) ? " on-light" : ""}`}
-                                style={{ color: isLightColor(textColor) ? textColor : undefined }}
-                              >
-                                <span className="sheet-chip-text">{shown}</span>
-                                <ChevronDown className="sheet-chip-caret" />
-                              </span>
+                              <OptionChip
+                                text={shown}
+                                style={colListColors[c]?.[shown]}
+                                cellColor={textColor}
+                                onLight={isLightColor(fill)}
+                                caret
+                              />
                             ) : (
                               displayValue(shown, type)
                             )}
@@ -2166,9 +2229,8 @@ function SheetGrid(props: { pagePath: string; sheetKey: string } & SheetLayout) 
           onType={(t) => setSelectionType(t)}
           onListEditor={() =>
             setListDialog({
-              c1: sel ? sel.c1 : 0,
-              c2: sel ? sel.c2 : 0,
               options: sel ? colLists[sel.c1] ?? [] : [],
+              colors: sel ? colListColors[sel.c1] ?? {} : {},
             })
           }
           onFreezeCols={() => commit({ ...cloneSheet(), freezeCols: sel ? sel.c2 + 1 : 0 })}
@@ -2199,9 +2261,10 @@ function SheetGrid(props: { pagePath: string; sheetKey: string } & SheetLayout) 
       {listDialog && (
         <ListEditorDialog
           initial={listDialog.options}
+          initialColors={listDialog.colors}
           onCancel={() => setListDialog(null)}
-          onSave={(options) => {
-            setSelectionType("list", options);
+          onSave={(options, colors) => {
+            setSelectionType("list", options, colors);
             setListDialog(null);
           }}
         />
@@ -2658,19 +2721,55 @@ function CondPanel({
 /* List cell dropdown (themed, replaces the native <select>)           */
 /* ------------------------------------------------------------------ */
 
+/**
+ * A dropdown option's chip. Its own option colours win; otherwise it keeps the
+ * cell's text colour when that reads on the dark chip, else white. A chip with
+ * a light fill of its own gets dark text so it stays legible.
+ */
+function OptionChip({
+  text,
+  style,
+  cellColor,
+  onLight,
+  caret,
+}: {
+  text: string;
+  style?: SheetOptionStyle;
+  cellColor?: string;
+  onLight?: boolean;
+  caret?: boolean;
+}) {
+  const bg = colorToCss(style?.bg);
+  const color =
+    colorToCss(style?.color) ?? (bg && isLightColor(bg) ? "#1d2431" : readsOnDark(cellColor) ? cellColor : undefined);
+  return (
+    <span className={`sheet-chip${onLight ? " on-light" : ""}`} style={{ background: bg, color }}>
+      <span className="sheet-chip-text">{text}</span>
+      {caret && <ChevronDown className="sheet-chip-caret" />}
+    </span>
+  );
+}
+
 function ListDropdown({
   value,
   options,
+  styles,
   zoom,
   onPick,
+  onAdd,
+  onEditOptions,
   onClose,
 }: {
   value: string;
   options: string[];
+  styles: Record<string, SheetOptionStyle>;
   zoom: number;
   onPick: (v: string) => void;
+  onAdd: (text: string) => void;
+  onEditOptions: () => void;
   onClose: () => void;
 }) {
+  const [draft, setDraft] = useState("");
   const anchorRef = useRef<HTMLSpanElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number; width: number } | null>(null);
 
@@ -2703,9 +2802,7 @@ function ListDropdown({
       >
         {options.map((opt) => (
           <button key={opt} className={`sheet-listopt${value === opt ? " on" : ""}`} onMouseDown={() => onPick(opt)}>
-            <span className="sheet-chip">
-              <span className="sheet-chip-text">{opt}</span>
-            </span>
+            <OptionChip text={opt} style={styles[opt]} />
             {value === opt && <Check className="sheet-listopt-tick" />}
           </button>
         ))}
@@ -2714,7 +2811,26 @@ function ListDropdown({
             Clear
           </button>
         )}
-        {options.length === 0 && <div className="sheet-listopt-none">No options — set them via Type ▸ List…</div>}
+        <div className="sheet-listopt-new">
+          <Plus />
+          <input
+            value={draft}
+            placeholder="New option…"
+            onChange={(e) => setDraft(e.target.value)}
+            onMouseDown={(e) => e.stopPropagation()}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (e.key === "Enter") {
+                onAdd(draft);
+              } else if (e.key === "Escape") {
+                onClose();
+              }
+            }}
+          />
+        </div>
+        <button className="sheet-listopt sheet-listopt-clear" onMouseDown={onEditOptions}>
+          Edit options &amp; colours…
+        </button>
       </div>
     </>
   );
@@ -2726,42 +2842,57 @@ function ListDropdown({
 
 function ListEditorDialog({
   initial,
+  initialColors,
   onSave,
   onCancel,
 }: {
   initial: string[];
-  onSave: (options: string[]) => void;
+  initialColors: Record<string, SheetOptionStyle>;
+  onSave: (options: string[], colors: Record<string, SheetOptionStyle>) => void;
   onCancel: () => void;
 }) {
-  const [items, setItems] = useState<string[]>(initial.length ? initial : [""]);
+  type Item = { text: string } & SheetOptionStyle;
+  const [items, setItems] = useState<Item[]>(
+    initial.length ? initial.map((text) => ({ text, ...initialColors[text] })) : [{ text: "" }]
+  );
 
-  const setAt = (i: number, v: string) => setItems((xs) => xs.map((x, j) => (j === i ? v : x)));
-  const removeAt = (i: number) => setItems((xs) => (xs.length > 1 ? xs.filter((_, j) => j !== i) : [""]));
-  const add = () => setItems((xs) => [...xs, ""]);
+  const setAt = (i: number, patch: Partial<Item>) => setItems((xs) => xs.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+  const removeAt = (i: number) => setItems((xs) => (xs.length > 1 ? xs.filter((_, j) => j !== i) : [{ text: "" }]));
+  const add = () => setItems((xs) => [...xs, { text: "" }]);
 
   const save = () => {
-    const cleaned = items.map((s) => s.trim()).filter(Boolean);
-    onSave(cleaned);
+    const kept = items.map((it) => ({ ...it, text: it.text.trim() })).filter((it) => it.text);
+    const colors: Record<string, SheetOptionStyle> = {};
+    for (const it of kept) {
+      if (it.color || it.bg) {
+        colors[it.text] = { color: it.color, bg: it.bg };
+      }
+    }
+    onSave(
+      kept.map((it) => it.text),
+      colors
+    );
   };
 
   return (
     <Dialog open onOpenChange={(o) => !o && onCancel()}>
-      <DialogContent>
+      <DialogContent className="sm:max-w-2xl">
         <DialogHeader>
-          <DialogTitle>List options</DialogTitle>
+          <DialogTitle>Dropdown options</DialogTitle>
           <DialogDescription>
-            The values a cell in this column can be set to. Each cell shows a dropdown of these.
+            The values a cell in this column can be set to, and the colours each one&apos;s chip shows in.
           </DialogDescription>
         </DialogHeader>
-        <div className="flex flex-col gap-2 py-1">
+        {/* .wiki so the sheet's swatch / chip styles apply inside the portal. */}
+        <div className="wiki sheet-list-editor flex flex-col gap-2 py-1">
           {items.map((item, i) => (
             <div key={i} className="flex items-center gap-2">
               <Input
-                value={item}
+                value={item.text}
                 autoFocus={i === items.length - 1}
                 placeholder={`Option ${i + 1}`}
                 className="font-mono"
-                onChange={(e) => setAt(i, e.target.value)}
+                onChange={(e) => setAt(i, { text: e.target.value })}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
                     e.preventDefault();
@@ -2769,6 +2900,11 @@ function ListEditorDialog({
                   }
                 }}
               />
+              <SwatchPicker label="Text" value={item.color} onPick={(v) => setAt(i, { color: v || undefined })} />
+              <SwatchPicker label="Fill" value={item.bg} onPick={(v) => setAt(i, { bg: v || undefined })} />
+              <span className="sheet-list-preview">
+                <OptionChip text={item.text || "Preview"} style={item} />
+              </span>
               <button className="sheet-list-remove" title="Remove" onClick={() => removeAt(i)}>
                 <X />
               </button>
@@ -2782,7 +2918,7 @@ function ListEditorDialog({
           <Button variant="ghost" onClick={onCancel}>
             Cancel
           </Button>
-          <Button onClick={save}>Save list</Button>
+          <Button onClick={save}>Save options</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -3028,6 +3164,7 @@ function shiftIndexMaps(sheet: SheetData, axis: "col" | "row", from: number, rem
     sheet.colWidths = shiftMap(sheet.colWidths);
     sheet.colTypes = shiftMap(sheet.colTypes);
     sheet.colLists = shiftMap(sheet.colLists);
+    sheet.colListColors = shiftMap(sheet.colListColors);
   } else {
     sheet.rowHeights = shiftMap(sheet.rowHeights);
   }
