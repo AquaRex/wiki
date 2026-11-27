@@ -2885,6 +2885,23 @@ button.tag:hover {
   font-size: 10px;
 }
 
+/* Dropdown value shown as a Sheets-style chip; inherits the cell's text colour. */
+.wiki .sheet-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 1px 4px 1px 9px;
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  line-height: 18px;
+}
+.wiki .sheet-chip .sheet-list-caret {
+  margin-left: 4px;
+  padding-left: 0;
+}
+
 /* Themed list dropdown shown when editing a list cell. */
 .wiki .sheet-cell.editing-list {
   position: relative;

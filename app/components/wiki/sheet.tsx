@@ -27,6 +27,7 @@ import {
 import { getStore } from "~/lib/store";
 import { useAuth } from "~/lib/auth";
 import { makeFormulaEngine } from "~/lib/sheet-formula";
+import { anchorFormula, guessColumnTypes, parseClipboardHtml, stripPrice, type PastedGrid } from "~/lib/sheet-paste";
 import {
   Dialog,
   DialogContent,
@@ -713,37 +714,79 @@ function SheetGrid({ pagePath, sheetKey }: { pagePath: string; sheetKey: string 
     navigator.clipboard?.writeText(copy.tsv).catch(() => {});
   };
 
-  /** Pastes clipboard text at the selection, growing the sheet to fit. Uses the
-   *  style-carrying internal copy when the text matches what we last copied. */
-  const pasteText = (text: string) => {
-    if (!sel || !text) {
+  /** Pastes clipboard content at the selection, growing the sheet to fit. Our
+   *  own copy restores the style-carrying cells; an external paste prefers the
+   *  HTML flavour (Google Sheets / Excel: colours, bold, widths, formulas) and
+   *  detects dropdown and price columns from the values. */
+  const pasteClipboard = (text: string, html: string) => {
+    if (!sel || (!text && !html)) {
+      return;
+    }
+    const internal = lastCopy.current && text === lastCopy.current.tsv ? lastCopy.current.cells : null;
+    if (internal) {
+      pasteGrid({ cells: internal, colWidths: [] }, false);
+      return;
+    }
+    const rich = html ? parseClipboardHtml(html) : null;
+    pasteGrid(rich ?? { cells: fromTSV(text).map((row) => row.map((v) => ({ v }))), colWidths: [] }, true);
+  };
+
+  const pasteGrid = (grid: PastedGrid, external: boolean) => {
+    if (!sel || grid.cells.length === 0) {
       return;
     }
     const startC = sel.c1;
     const startR = sel.r1;
-    const internal = lastCopy.current && text === lastCopy.current.tsv ? lastCopy.current.cells : null;
-    const grid = internal ? internal.map((row) => row.map((cell) => cell?.v ?? "")) : fromTSV(text);
-    if (grid.length === 0) {
-      return;
-    }
-    const height = grid.length;
-    const width = Math.max(...grid.map((row) => row.length));
+    const height = grid.cells.length;
+    const width = Math.max(...grid.cells.map((row) => row.length));
     const next = cloneSheet();
     next.cols = Math.max(next.cols, startC + width);
     next.rows = Math.max(next.rows, startR + height);
+    const formulas: { c: number; r: number; shown: string }[] = [];
     for (let dr = 0; dr < height; dr++) {
-      for (let dc = 0; dc < grid[dr].length; dc++) {
-        const src = internal ? internal[dr][dc] : undefined;
-        setCell(next, startC + dc, startR + dr, {
-          v: grid[dr][dc] ?? "",
-          color: src?.color,
-          bg: src?.bg,
-          type: src?.type,
-          bold: src?.bold,
-          italic: src?.italic,
-          size: src?.size,
-        });
+      for (let dc = 0; dc < width; dc++) {
+        const { formulaValue, ...src } = grid.cells[dr][dc] ?? {};
+        const c = startC + dc;
+        const r = startR + dr;
+        const v = src.v?.startsWith("=") ? anchorFormula(src.v, c, r) : src.v ?? "";
+        setCell(next, c, r, { ...CLEAR_CELL, ...src, v });
+        if (formulaValue !== undefined) {
+          formulas.push({ c, r, shown: formulaValue });
+        }
       }
+    }
+    // A formula using a function we don't support keeps the value Sheets showed.
+    const check = makeFormulaEngine((c, r) => next.cells[cellRef(c, r)]?.v ?? "");
+    const broken = formulas.filter((f) => check.get(f.c, f.r).startsWith("#") && !f.shown.startsWith("#"));
+    for (const f of broken) {
+      setCell(next, f.c, f.r, { v: f.shown });
+    }
+    if (external) {
+      grid.colWidths.forEach((w, dc) => {
+        if (w) {
+          next.colWidths = { ...next.colWidths, [startC + dc]: w };
+        }
+      });
+      const values = grid.cells.map((row) => row.map((cell) => cell?.formulaValue ?? cell?.v ?? ""));
+      guessColumnTypes(values).forEach((guess, dc) => {
+        if (!guess) {
+          return;
+        }
+        const c = startC + dc;
+        if (guess.type === "list") {
+          const existing = next.colLists?.[c] ?? [];
+          next.colLists = { ...next.colLists, [c]: [...existing, ...guess.options!.filter((o) => !existing.includes(o))] };
+        }
+        for (let dr = guess.fromRow; dr < height; dr++) {
+          const ref = cellRef(c, startR + dr);
+          const v = next.cells[ref]?.v ?? "";
+          const patch: Partial<SheetCell> = { type: guess.type };
+          if (guess.type === "price" && !v.startsWith("=")) {
+            patch.v = stripPrice(v);
+          }
+          setCell(next, c, startR + dr, patch);
+        }
+      });
     }
     commit(next);
     setSel({ c1: startC, r1: startR, c2: startC + width - 1, r2: startR + height - 1 });
@@ -752,7 +795,7 @@ function SheetGrid({ pagePath, sheetKey }: { pagePath: string; sheetKey: string 
   const doPasteButton = () => {
     navigator.clipboard
       ?.readText()
-      .then((text) => pasteText(text))
+      .then((text) => pasteClipboard(text, ""))
       .catch(() => {});
   };
 
@@ -1290,9 +1333,10 @@ function SheetGrid({ pagePath, sheetKey }: { pagePath: string; sheetKey: string 
             return;
           }
           const text = e.clipboardData.getData("text/plain");
-          if (text) {
+          const html = e.clipboardData.getData("text/html");
+          if (text || html) {
             e.preventDefault();
-            pasteText(text);
+            pasteClipboard(text, html);
           }
         }}
         onMouseUp={() => {
@@ -1737,8 +1781,15 @@ function SheetGrid({ pagePath, sheetKey }: { pagePath: string; sheetKey: string 
                           cell?.align === "center" ? "center" : cell?.align === "right" ? "flex-end" : undefined;
                         return (
                           <span className={`sheet-value${isErr ? " err" : ""}`} style={{ justifyContent: justify }}>
-                            {displayValue(shown, type)}
-                            {type === "list" && <span className="sheet-list-caret">▾</span>}
+                            {type === "list" && shown ? (
+                              <span className="sheet-chip">
+                                {shown}
+                                <span className="sheet-list-caret">▾</span>
+                              </span>
+                            ) : (
+                              displayValue(shown, type)
+                            )}
+                            {type === "list" && !shown && <span className="sheet-list-caret">▾</span>}
                           </span>
                         );
                       })()
@@ -2230,6 +2281,21 @@ function ListEditorDialog({
 /* ------------------------------------------------------------------ */
 /* Helpers                                                             */
 /* ------------------------------------------------------------------ */
+
+/** Every style field unset — spread under a pasted cell so it fully replaces the old one. */
+const CLEAR_CELL: Partial<SheetCell> = {
+  color: undefined,
+  bg: undefined,
+  type: undefined,
+  bold: undefined,
+  italic: undefined,
+  size: undefined,
+  align: undefined,
+  bt: undefined,
+  bb: undefined,
+  bl: undefined,
+  br: undefined,
+};
 
 const ROW_HEADER_W = 44;
 const HEADER_ROW_H = 30;
