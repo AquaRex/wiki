@@ -152,6 +152,18 @@ function savePreset(hex: string) {
   }
 }
 
+/** True for a #hex colour light enough that white text would not read on it. */
+function isLightColor(css: string | undefined): boolean {
+  const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(css ?? "");
+  if (!m) {
+    return false;
+  }
+  const hex = m[1].length === 3 ? m[1].replace(/./g, (ch) => ch + ch) : m[1];
+  const n = parseInt(hex, 16);
+  const lum = (0.2126 * ((n >> 16) & 255) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255)) / 255;
+  return lum > 0.45;
+}
+
 /** Resolves a stored colour (tone name or #hex) to a CSS value. */
 function colorToCss(value: string | undefined): string | undefined {
   if (!value) {
@@ -1767,6 +1779,8 @@ function SheetGrid(props: { pagePath: string; sheetKey: string } & SheetLayout) 
                 const ref = cellRef(c, r);
                 const cell = sheet.cells[ref];
                 const cond = condFor(c, r);
+                const fill = colorToCss(cond?.bg || cell?.bg || bandFor(c, r));
+                const textColor = colorToCss(cond?.color || cell?.color);
                 const selected = rectHas(sel, c, r);
                 const isEditing = editing?.c === c && editing?.r === r;
                 const type = typeOf(c, r);
@@ -1782,7 +1796,7 @@ function SheetGrid(props: { pagePath: string; sheetKey: string } & SheetLayout) 
                     style={{
                       width: widthOf(c),
                       color: colorToCss(cond?.color || cell?.color),
-                      background: colorToCss(cond?.bg || cell?.bg || bandFor(c, r)),
+                      background: fill,
                       fontWeight: cond?.bold || cell?.bold ? 700 : undefined,
                       fontStyle: cell?.italic ? "italic" : undefined,
                       fontSize: cell?.size ? `${cell.size}px` : undefined,
@@ -2077,7 +2091,13 @@ function SheetGrid(props: { pagePath: string; sheetKey: string } & SheetLayout) 
                                 ))}
                               </span>
                             ) : type === "list" && shown ? (
-                              <span className="sheet-chip">
+                              // A solid chip (Sheets style): dark on a light fill, a
+                              // lighter slate on a dark one, so it never blends in.
+                              // Keeps the cell's text colour only if it reads on it.
+                              <span
+                                className={`sheet-chip${isLightColor(fill) ? " on-light" : ""}`}
+                                style={{ color: isLightColor(textColor) ? textColor : undefined }}
+                              >
                                 <span className="sheet-chip-text">{shown}</span>
                                 <ChevronDown className="sheet-chip-caret" />
                               </span>

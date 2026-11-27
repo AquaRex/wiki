@@ -59,7 +59,10 @@ function readCell(td: HTMLElement, basePt: number): PastedCell {
   td.querySelectorAll("br").forEach((br) => br.replaceWith("\n"));
   const style = parseStyle(td.getAttribute("style") ?? "");
   const bgRaw = themeBg(toHex(style["background-color"] ?? style["background"]));
-  const runs = readRuns(td, runStyleOf({ t: "" }, style, !!bgRaw), !!bgRaw);
+  // Sheets omits its default (black) text colour from the clipboard. On a filled
+  // cell that black is what the sheet shows, so start from it; on an unfilled
+  // cell the wiki's own text colour stands in for the default instead.
+  const runs = readRuns(td, runStyleOf({ t: "", color: bgRaw ? "#000000" : undefined }, style, !!bgRaw), !!bgRaw);
   const cell: PastedCell = { v: runs.map((r) => r.t).join("") };
 
   const formula = td.getAttribute("data-sheets-formula");
