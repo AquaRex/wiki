@@ -869,6 +869,40 @@ function SheetGrid(props: { pagePath: string; sheetKey: string } & SheetLayout) 
   const addColumns = (n: number) => commit({ ...cloneSheet(), minCols: cols + n });
   const addRows = (n: number) => commit({ ...cloneSheet(), minRows: rows + n });
 
+  /** Inserts `n` empty columns at index `at`, shifting everything from there right. */
+  const insertColumns = (at: number, n: number) => {
+    const next = cloneSheet();
+    const moved: Record<string, SheetCell> = {};
+    for (const [ref, cell] of Object.entries(next.cells)) {
+      const { c, r } = parseRef(ref);
+      moved[c >= at ? cellRef(c + n, r) : ref] = cell;
+    }
+    next.cells = moved;
+    next.minCols = Math.max(next.minCols ?? 0, cols + n);
+    shiftIndexMaps(next, "col", at, -n);
+    if (freezeCols > at) {
+      next.freezeCols = freezeCols + n;
+    }
+    commit(next);
+  };
+
+  /** Inserts `n` empty rows at index `at`, shifting everything from there down. */
+  const insertRows = (at: number, n: number) => {
+    const next = cloneSheet();
+    const moved: Record<string, SheetCell> = {};
+    for (const [ref, cell] of Object.entries(next.cells)) {
+      const { c, r } = parseRef(ref);
+      moved[r >= at ? cellRef(c, r + n) : ref] = cell;
+    }
+    next.cells = moved;
+    next.minRows = Math.max(next.minRows ?? 0, rows + n);
+    shiftIndexMaps(next, "row", at, -n);
+    if (freezeRows > at) {
+      next.freezeRows = freezeRows + n;
+    }
+    commit(next);
+  };
+
   const deleteColumns = (c1: number, c2: number) => {
     const next = cloneSheet();
     const kept: Record<string, SheetCell> = {};
@@ -2014,6 +2048,8 @@ function SheetGrid(props: { pagePath: string; sheetKey: string } & SheetLayout) 
           menu={menu}
           selEndCol={sel ? sel.c2 : 0}
           selEndRow={sel ? sel.r2 : 0}
+          selColCount={sel ? sel.c2 - sel.c1 + 1 : 1}
+          selRowCount={sel ? sel.r2 - sel.r1 + 1 : 1}
           frozen={freezeCols > 0 || freezeRows > 0}
           onClose={() => setMenu(null)}
           onCut={doCutButton}
@@ -2047,8 +2083,8 @@ function SheetGrid(props: { pagePath: string; sheetKey: string } & SheetLayout) 
               sortColumns(sel.c1, sel.c2, rowStart, sel.r2, mode, dir);
             }
           }}
-          onInsertColAfter={() => addColumns(1)}
-          onInsertRowAfter={() => addRows(1)}
+          onInsertCols={(side) => sel && insertColumns(side === "before" ? sel.c1 : sel.c2 + 1, sel.c2 - sel.c1 + 1)}
+          onInsertRows={(side) => sel && insertRows(side === "before" ? sel.r1 : sel.r2 + 1, sel.r2 - sel.r1 + 1)}
           onDeleteColumns={() => sel && deleteColumns(sel.c1, sel.c2)}
           onDeleteRows={() => sel && deleteRows(sel.r1, sel.r2)}
         />
@@ -2076,6 +2112,8 @@ function SheetMenu({
   menu,
   selEndCol,
   selEndRow,
+  selColCount,
+  selRowCount,
   frozen,
   onClose,
   onCut,
@@ -2090,14 +2128,16 @@ function SheetMenu({
   onUnfreeze,
   onResize,
   onSort,
-  onInsertColAfter,
-  onInsertRowAfter,
+  onInsertCols,
+  onInsertRows,
   onDeleteColumns,
   onDeleteRows,
 }: {
   menu: NonNullable<MenuState>;
   selEndCol: number;
   selEndRow: number;
+  selColCount: number;
+  selRowCount: number;
   frozen: boolean;
   onClose: () => void;
   onCut: () => void;
@@ -2112,14 +2152,17 @@ function SheetMenu({
   onUnfreeze: () => void;
   onResize: (px: number) => void;
   onSort: (mode: "alpha" | "num", dir: "asc" | "desc") => void;
-  onInsertColAfter: () => void;
-  onInsertRowAfter: () => void;
+  /** Insert as many columns / rows as are selected, before or after the selection. */
+  onInsertCols: (side: "before" | "after") => void;
+  onInsertRows: (side: "before" | "after") => void;
   onDeleteColumns: () => void;
   onDeleteRows: () => void;
 }) {
   const [sub, setSub] = useState<"color" | "bg" | "type" | "resize" | null>(null);
   const isCols = menu.scope === "columns";
   const isRows = menu.scope === "rows";
+  const colWord = selColCount > 1 ? `${selColCount} columns` : "column";
+  const rowWord = selRowCount > 1 ? `${selRowCount} rows` : "row";
 
   return (
     <div
@@ -2215,8 +2258,11 @@ function SheetMenu({
           <div className="sheet-menu-sep" />
           {isCols ? (
             <>
-              <button className="sheet-menu-item" onClick={() => (onInsertColAfter(), onClose())}>
-                Insert column
+              <button className="sheet-menu-item" onClick={() => (onInsertCols("before"), onClose())}>
+                Insert {colWord} left
+              </button>
+              <button className="sheet-menu-item" onClick={() => (onInsertCols("after"), onClose())}>
+                Insert {colWord} right
               </button>
               <button className="sheet-menu-item danger" onClick={() => (onDeleteColumns(), onClose())}>
                 Delete column(s)
@@ -2224,14 +2270,35 @@ function SheetMenu({
             </>
           ) : (
             <>
-              <button className="sheet-menu-item" onClick={() => (onInsertRowAfter(), onClose())}>
-                Insert row
+              <button className="sheet-menu-item" onClick={() => (onInsertRows("before"), onClose())}>
+                Insert {rowWord} above
+              </button>
+              <button className="sheet-menu-item" onClick={() => (onInsertRows("after"), onClose())}>
+                Insert {rowWord} below
               </button>
               <button className="sheet-menu-item danger" onClick={() => (onDeleteRows(), onClose())}>
                 Delete row(s)
               </button>
             </>
           )}
+        </>
+      )}
+
+      {!isCols && !isRows && (
+        <>
+          <div className="sheet-menu-sep" />
+          <button className="sheet-menu-item" onClick={() => (onInsertRows("before"), onClose())}>
+            Insert {rowWord} above
+          </button>
+          <button className="sheet-menu-item" onClick={() => (onInsertRows("after"), onClose())}>
+            Insert {rowWord} below
+          </button>
+          <button className="sheet-menu-item" onClick={() => (onInsertCols("before"), onClose())}>
+            Insert {colWord} left
+          </button>
+          <button className="sheet-menu-item" onClick={() => (onInsertCols("after"), onClose())}>
+            Insert {colWord} right
+          </button>
         </>
       )}
     </div>
@@ -2827,7 +2894,8 @@ function remapIndexMap<T>(map: Record<number, T> | undefined, newOf: Record<numb
   return out;
 }
 
-/** Shifts colWidths/colTypes/colLists (or row heights) down after a delete. */
+/** Shifts colWidths/colTypes/colLists (or row heights) after a delete of
+ *  `removed` indices at `from`; a negative `removed` opens a gap (insert). */
 function shiftIndexMaps(sheet: SheetData, axis: "col" | "row", from: number, removed: number) {
   const shiftMap = <T,>(map: Record<number, T> | undefined): Record<number, T> => {
     const out: Record<number, T> = {};
